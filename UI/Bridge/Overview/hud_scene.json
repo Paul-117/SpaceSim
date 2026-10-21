@@ -1,0 +1,668 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "Sci-Fi HUD — Fuel / Hull Integrity / Credits",
+  "description": "Raster asset HUD reconstructed at native reference resolution. Exact pixel positions, z-order and value bindings are provided. Units are CSS/image pixels at the reference canvas size.",
+  "coordinateSystem": {
+    "origin": "top-left",
+    "xAxis": "right",
+    "yAxis": "down",
+    "unit": "px",
+    "rectFormat": "x,y,width,height",
+    "rotationUnit": "degrees"
+  },
+  "canvas": {
+    "width": 2047,
+    "height": 639,
+    "transparent": false,
+    "background": "#000000",
+    "referenceAspectRatio": 3.203443,
+    "scaleMode": "contain",
+    "pixelDensity": 1
+  },
+  "reference": {
+    "file": "Referenz.png",
+    "width": 2047,
+    "height": 639,
+    "usedFor": "chassis extraction and layout guide",
+    "note": "Background chassis is derived from the provided reference. UI elements are rebuilt and individually bound."
+  },
+  "data": {
+    "fuel": {
+      "current": 376,
+      "capacity": 500
+    },
+    "hull": {
+      "percent": 78,
+      "segmentsTotal": 26
+    },
+    "credits": {
+      "amount": 12480
+    }
+  },
+  "computedValues": {
+    "fuel.fraction": "fuel.current / fuel.capacity",
+    "hull.filledSegments": "round(hull.percent / 100 * hull.segmentsTotal)",
+    "credits.formatted": "formatNumber(credits.amount, \"en-US\")"
+  },
+  "assets": {
+    "chassis": {
+      "file": "hud_chassis.png",
+      "size": [
+        2047,
+        639
+      ],
+      "source": "derived from Referenz.png; readout zones replaced with neutral scanline glass"
+    },
+    "fuelPanel": {
+      "file": "fuel_panel_fitted.png",
+      "size": [
+        321,
+        207
+      ],
+      "source": "fuel_widget.png",
+      "operation": {
+        "kind": "horizontal-3-slice",
+        "leftSourcePx": 710,
+        "rightSourcePx": 1190,
+        "resizeTo": [
+          321,
+          207
+        ]
+      }
+    },
+    "hullFrame": {
+      "file": "hull_frame.png",
+      "size": [
+        1540,
+        473
+      ]
+    },
+    "emptySlots": {
+      "file": "hull_bar_empty.png",
+      "size": [
+        2048,
+        335
+      ]
+    },
+    "litSegment": {
+      "file": "hull_segment_sprite.png",
+      "size": [
+        21,
+        84
+      ],
+      "source": "hull_segment_green.png",
+      "operation": {
+        "kind": "crop-resize",
+        "sourceRect": {
+          "x": 55,
+          "y": 35,
+          "width": 261,
+          "height": 1055
+        },
+        "resizeTo": [
+          21,
+          84
+        ]
+      }
+    },
+    "creditsPanel": {
+      "file": "credits_panel_fitted.png",
+      "size": [
+        412,
+        207
+      ],
+      "source": "credits_widget.png",
+      "operation": {
+        "kind": "horizontal-3-slice",
+        "leftSourcePx": 940,
+        "rightSourcePx": 1260,
+        "resizeTo": [
+          412,
+          207
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "chassis",
+      "name": "Metal enclosure & neutral glass",
+      "type": "image",
+      "asset": "chassis",
+      "zIndex": 0,
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 2047,
+        "height": 639
+      },
+      "opacity": 1,
+      "visible": true,
+      "rotation": 0,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 1.0,
+        "height": 1.0
+      }
+    },
+    {
+      "id": "fuel-panel",
+      "name": "Fuel frame and icon",
+      "type": "image",
+      "asset": "fuelPanel",
+      "zIndex": 10,
+      "rect": {
+        "x": 399,
+        "y": 197,
+        "width": 321,
+        "height": 207
+      },
+      "opacity": 1,
+      "visible": true,
+      "rotation": 0,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.1949194,
+        "y": 0.3082942,
+        "width": 0.1568149,
+        "height": 0.3239437
+      }
+    },
+    {
+      "id": "hull-panel",
+      "name": "Hull Integrity frame",
+      "type": "image",
+      "asset": "hullFrame",
+      "zIndex": 20,
+      "rect": {
+        "x": 761,
+        "y": 195,
+        "width": 707,
+        "height": 217
+      },
+      "opacity": 1,
+      "visible": true,
+      "rotation": 0,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.3717636,
+        "y": 0.3051643,
+        "width": 0.3453835,
+        "height": 0.3395931
+      }
+    },
+    {
+      "id": "hull-empty",
+      "name": "Unfilled segmented hull meter",
+      "type": "image",
+      "asset": "emptySlots",
+      "zIndex": 21,
+      "rect": {
+        "x": 770,
+        "y": 248,
+        "width": 681,
+        "height": 132
+      },
+      "opacity": 1,
+      "visible": true,
+      "rotation": 0,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.3761602,
+        "y": 0.3881064,
+        "width": 0.332682,
+        "height": 0.2065728
+      }
+    },
+    {
+      "id": "hull-lit",
+      "name": "Illuminated hull meter segments",
+      "type": "repeater",
+      "asset": "litSegment",
+      "zIndex": 22,
+      "rect": {
+        "x": 791,
+        "y": 275,
+        "width": 21,
+        "height": 84
+      },
+      "repeat": {
+        "axis": "x",
+        "count": 26,
+        "visibleCount": 20,
+        "stepPx": 25.06,
+        "roundPositions": true,
+        "order": "left-to-right",
+        "bindVisibleCount": "round(data.hull.percent / 100 * data.hull.segmentsTotal)",
+        "clamp": [
+          0,
+          26
+        ]
+      },
+      "instancesAtDefaultValue": [
+        {
+          "index": 0,
+          "rect": {
+            "x": 791,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 1,
+          "rect": {
+            "x": 816,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 2,
+          "rect": {
+            "x": 841,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 3,
+          "rect": {
+            "x": 866,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 4,
+          "rect": {
+            "x": 891,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 5,
+          "rect": {
+            "x": 916,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 6,
+          "rect": {
+            "x": 941,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 7,
+          "rect": {
+            "x": 966,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 8,
+          "rect": {
+            "x": 991,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 9,
+          "rect": {
+            "x": 1017,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 10,
+          "rect": {
+            "x": 1042,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 11,
+          "rect": {
+            "x": 1067,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 12,
+          "rect": {
+            "x": 1092,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 13,
+          "rect": {
+            "x": 1117,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 14,
+          "rect": {
+            "x": 1142,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 15,
+          "rect": {
+            "x": 1167,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 16,
+          "rect": {
+            "x": 1192,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 17,
+          "rect": {
+            "x": 1217,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 18,
+          "rect": {
+            "x": 1242,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        },
+        {
+          "index": 19,
+          "rect": {
+            "x": 1267,
+            "y": 275,
+            "width": 21,
+            "height": 84
+          }
+        }
+      ],
+      "opacity": 1,
+      "visible": true,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.3864191,
+        "y": 0.4303599,
+        "width": 0.0102589,
+        "height": 0.1314554
+      }
+    },
+    {
+      "id": "credits-panel",
+      "name": "Credits frame and coins icon",
+      "type": "image",
+      "asset": "creditsPanel",
+      "zIndex": 30,
+      "rect": {
+        "x": 1519,
+        "y": 196,
+        "width": 412,
+        "height": 207
+      },
+      "opacity": 1,
+      "visible": true,
+      "rotation": 0,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.7420616,
+        "y": 0.3067293,
+        "width": 0.2012702,
+        "height": 0.3239437
+      }
+    },
+    {
+      "id": "fuel-current-text",
+      "name": "Fuel current",
+      "type": "text",
+      "zIndex": 40,
+      "rect": {
+        "x": 579,
+        "y": 273,
+        "width": 119,
+        "height": 58
+      },
+      "value": "376",
+      "bind": "data.fuel.current",
+      "format": "0",
+      "textStyle": {
+        "fontPx": 49,
+        "fontFile": "DejaVuSansCondensed-Bold.ttf",
+        "color": "#B9F2FF",
+        "glowColor": "#00A2FF",
+        "glowRadiusPx": 7,
+        "weight": 700,
+        "align": "left",
+        "baseline": "top",
+        "fontFamily": "DejaVu Sans Condensed",
+        "fontFallback": [
+          "Arial",
+          "sans-serif"
+        ]
+      },
+      "visible": true,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.282853,
+        "y": 0.42723,
+        "width": 0.0581339,
+        "height": 0.0907668
+      }
+    },
+    {
+      "id": "fuel-capacity-text",
+      "name": "Fuel capacity",
+      "type": "text",
+      "zIndex": 41,
+      "rect": {
+        "x": 581,
+        "y": 334,
+        "width": 126,
+        "height": 39
+      },
+      "value": "/ 500",
+      "bind": "data.fuel.capacity",
+      "format": "/ 0",
+      "textStyle": {
+        "fontPx": 31,
+        "fontFile": "DejaVuSansCondensed-Bold.ttf",
+        "color": "#5488A4",
+        "glowColor": "#005478",
+        "glowRadiusPx": 7,
+        "weight": 700,
+        "align": "left",
+        "baseline": "top",
+        "fontFamily": "DejaVu Sans Condensed",
+        "fontFallback": [
+          "Arial",
+          "sans-serif"
+        ]
+      },
+      "visible": true,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.28383,
+        "y": 0.5226917,
+        "width": 0.0615535,
+        "height": 0.0610329
+      }
+    },
+    {
+      "id": "credits-value-text",
+      "name": "Credits balance",
+      "type": "text",
+      "zIndex": 42,
+      "rect": {
+        "x": 1692,
+        "y": 288,
+        "width": 232,
+        "height": 62
+      },
+      "value": "12,480",
+      "bind": "data.credits.amount",
+      "format": "#,##0",
+      "locale": "en-US",
+      "textStyle": {
+        "fontPx": 47,
+        "fontFile": "DejaVuSansCondensed-Bold.ttf",
+        "color": "#C6F6FF",
+        "glowColor": "#00AFFF",
+        "glowRadiusPx": 7,
+        "weight": 700,
+        "align": "left",
+        "baseline": "top",
+        "fontFamily": "DejaVu Sans Condensed",
+        "fontFallback": [
+          "Arial",
+          "sans-serif"
+        ]
+      },
+      "visible": true,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.8265755,
+        "y": 0.4507042,
+        "width": 0.1133366,
+        "height": 0.0970266
+      }
+    },
+    {
+      "id": "hull-percent-text",
+      "name": "Hull percent",
+      "type": "text",
+      "zIndex": 43,
+      "rect": {
+        "x": 1326,
+        "y": 345,
+        "width": 133,
+        "height": 58
+      },
+      "value": "78%",
+      "bind": "data.hull.percent",
+      "format": "0\"%\"",
+      "textStyle": {
+        "fontPx": 44,
+        "fontFile": "DejaVuSansCondensed-Bold.ttf",
+        "color": "#C0F8FF",
+        "glowColor": "#00AFFF",
+        "glowRadiusPx": 7,
+        "weight": 700,
+        "align": "left",
+        "baseline": "top",
+        "fontFamily": "DejaVu Sans Condensed",
+        "fontFallback": [
+          "Arial",
+          "sans-serif"
+        ]
+      },
+      "visible": true,
+      "anchor": "top-left",
+      "normalizedRect": {
+        "x": 0.6477772,
+        "y": 0.5399061,
+        "width": 0.0649731,
+        "height": 0.0907668
+      }
+    }
+  ],
+  "regions": {
+    "fuel": {
+      "x": 398,
+      "y": 195,
+      "width": 322,
+      "height": 211
+    },
+    "hull": {
+      "x": 760,
+      "y": 194,
+      "width": 708,
+      "height": 220
+    },
+    "credits": {
+      "x": 1518,
+      "y": 195,
+      "width": 413,
+      "height": 209
+    }
+  },
+  "rendering": {
+    "layerOrder": "ascending-zIndex",
+    "alphaBlend": "source-over",
+    "imageResampling": "lanczos",
+    "textCoordinateConvention": "Pillow text top-left, adjust baseline for browser canvas",
+    "notes": "Keep source asset aspect ratio where possible. Composite includes a fitted horizontal three-slice crop on fuel and credit. Percentage display and green repeat count are data-bound."
+  },
+  "portability": {
+    "imageAssetsAreRelativeToSceneJson": true,
+    "allBundleFilesInSameDirectory": true,
+    "preview": "hud_composite.png"
+  },
+  "limitations": [
+    "The metal enclosure is not among the five standalone assets. hud_chassis.png was reconstructed from Referenz.png and is a raster layer.",
+    "Some title, icon and border details differ from the reference because source graphics were fitted to available panel dimensions.",
+    "Text is rendered with a substitute system font in the preview; in the UI Workbench replace this with your actual sci-fi HUD font for pixel-identical typography."
+  ],
+  "format": "generic-hud-scene-graph",
+  "workbenchCompatibility": "Generic JSON scene description. Importer field mapping may be needed for a specific UI Workbench schema.",
+  "layout": {
+    "designResolution": [
+      2047,
+      639
+    ],
+    "resizeBehavior": "uniform-scale",
+    "contentFit": "contain",
+    "horizontalAlign": "center",
+    "verticalAlign": "center",
+    "safeAreaPx": {
+      "left": 0,
+      "top": 0,
+      "right": 0,
+      "bottom": 0
+    }
+  }
+}

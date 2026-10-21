@@ -7,6 +7,7 @@ using SpaceSim.Core.Power;
 using SpaceSim.Core.AI;
 using SpaceSim.Core.Combat;
 using SpaceSim.Core.Generation;
+using SpaceSim.Core.Weapons;
 using SpaceSim.GodotClient.Input;
 using SpaceSim.GodotClient.Rendering;
 using SpaceSim.GodotClient.UI;
@@ -81,10 +82,12 @@ public partial class Flight : Node
     private HyperspacePhase _lastHyperspacePhase;
     private bool _sensoriumEnabled = true;
     private bool _quickStartEnabled;
+    private bool _starMapRevealed;
     private bool _voiceInputEnabled = true;
     private bool _voiceOutputEnabled = true;
     private bool _startDuelDirect;
     private bool _duelMode;
+    private bool _shootingRangeMode;
     private bool _duelFinished;
     private EnemyShipClass _duelEnemyShipClass = EnemyShipClass.Corvette;
     private DuelShipSelection? _duelPlayerLoadout;
@@ -96,6 +99,7 @@ public partial class Flight : Node
     private bool _wasWarpDriveReady;
     private bool _wasShieldFull;
     private bool _wasShieldRebooting;
+    private bool _wasShopInDockingRange;
     private readonly HashSet<int> _knownBridgeContactIds = [];
     private string? _pendingVoiceCommand;
     private string? _pendingVoiceTranscript;
@@ -110,6 +114,7 @@ public partial class Flight : Node
         _startDuelDirect = OS.GetCmdlineUserArgs().Contains("--duel");
         _capturePath = OS.GetCmdlineUserArgs().FirstOrDefault(arg => arg.StartsWith("--capture="))?[10..];
         _quickStartEnabled = LoadQuickStartEnabled();
+        _starMapRevealed = LoadStarMapRevealed();
         _voiceInputEnabled = LoadVoiceInputEnabled();
         _voiceOutputEnabled = LoadVoiceOutputEnabled();
         _boosterConfiguration = LoadBoosterConfiguration();
@@ -143,6 +148,8 @@ public partial class Flight : Node
         _mainMenu.SensoriumEnabledChanged += SetSensoriumEnabled;
         _mainMenu.QuickStartEnabled = _quickStartEnabled;
         _mainMenu.QuickStartEnabledChanged += SetQuickStartEnabled;
+        _mainMenu.StarMapRevealed = _starMapRevealed;
+        _mainMenu.StarMapRevealedChanged += SetStarMapRevealed;
         _mainMenu.VoiceInputEnabled = _voiceInputEnabled;
         _mainMenu.VoiceInputEnabledChanged += SetVoiceInputEnabled;
         _mainMenu.VoiceOutputEnabled = _voiceOutputEnabled;
@@ -150,12 +157,15 @@ public partial class Flight : Node
         _mainMenu.BoosterConfiguration = _boosterConfiguration;
         _mainMenu.BoosterConfigurationChanged += SetBoosterConfiguration;
         _mainMenu.StartRequested += StartFromMainMenu;
+        _mainMenu.ShootingRangeRequested += StartShootingRange;
         _mainMenu.DuelRequested += StartDuel;
         _mainMenu.ResumeRequested += ResumeGame;
         _mainMenu.MainMenuRequested += ReturnToMainMenu;
         _mainMenu.QuitRequested += () => GetTree().Quit();
         _gameOver.MainMenuRequested += ReturnToMainMenu;
-        _gameOver.RestartRequested += RestartCurrentMode;
+        // A direct encounter restart used to rebuild a partially disposed mode and could crash.
+        // Use the same clean lifecycle as a fresh application start instead.
+        _gameOver.RestartRequested += ReturnToMainMenu;
         _gameOver.QuitRequested += () => GetTree().Quit();
         var backdrop = new CanvasLayer { Layer = -10 };
         AddChild(backdrop);
@@ -199,15 +209,23 @@ public partial class Flight : Node
         return _smokeTest || _warpSmokeTest
             ? new Simulation(new SimulationSettings { TargetCount = testTargetCount },
                 initialTargets: Enumerable.Range(0, testTargetCount).Select(i =>
-                    i == 0 ? new NVector3(0, 0, -300) : new NVector3(200 + 40 * i, 0, 200)), spawnEnemy: false)
+                    i == 0 ? new NVector3(0, 0, -300) : new NVector3(200 + 40 * i, 0, 200)), spawnEnemy: false,
+                shootingRangeMode: true)
             : new Simulation(CreateGameplaySettings(startInHyperspace: true), randomSeed: Random.Shared.Next());
     }
 
     private Simulation CreateQuickStartSimulation()
     {
         var simulation = new Simulation(CreateGameplaySettings(startInHyperspace: true), randomSeed: Random.Shared.Next());
-        simulation.Step(default, new NavigationCommand(QuickStartEncounterId: 2, QuickStartDistanceMeters: 3_000f));
+        int enemyEncounterId = simulation.World.Encounters.First(encounter => encounter.Enemies.Any()).Id;
+        simulation.Step(default, new NavigationCommand(QuickStartEncounterId: enemyEncounterId, QuickStartDistanceMeters: 3_000f));
         return simulation;
+    }
+
+    private Simulation CreateShootingRangeSimulation()
+    {
+        var settings = CreateGameplaySettings(startInHyperspace: false);
+        return new Simulation(settings, randomSeed: Random.Shared.Next(), spawnEnemy: false, shootingRangeMode: true);
     }
 
     private Simulation CreateDuelSimulation()
@@ -275,7 +293,9 @@ public partial class Flight : Node
         _bridgeUi.World = _simulation.World;
         _loadoutUi.World = _simulation.World;
         _shopUi.World = _simulation.World;
+        _shopUi.GameSimulation = _simulation;
         _starMap.World = _simulation.World;
+        _starMap.RevealAllPoints = _starMapRevealed;
     }
 
     private void InitializeNotificationState()
@@ -284,6 +304,7 @@ public partial class Flight : Node
         _wasWarpDriveReady = _simulation.World.WarpDrive.IsReady;
         _wasShieldFull = IsShieldFull();
         _wasShieldRebooting = _simulation.World.Ship.Shield.IsRebooting;
+        _wasShopInDockingRange = IsShopInDockingRange();
         _pendingReactorCompletionLevel = null;
         _knownBridgeContactIds.Clear();
         _notificationSpeech.Clear();
@@ -316,6 +337,15 @@ public partial class Flight : Node
                 case ShieldDepleted { TargetOwner: WeaponOwner.Player }:
                     Notify(BridgeNotificationStation.Shields, "SHIELDS COLLAPSED", BridgeNotificationSeverity.Critical);
                     Notify(BridgeNotificationStation.Shields, "SHIELD REBOOT STARTED", BridgeNotificationSeverity.Warning);
+                    break;
+                case LootCollected { Type: SpaceSim.Core.Loot.LootDropType.Credits } collected:
+                    Notify(BridgeNotificationStation.Bridge, $"SALVAGE: +{collected.Value} CREDITS", BridgeNotificationSeverity.InfoGood);
+                    break;
+                case LootCollected { Type: SpaceSim.Core.Loot.LootDropType.Fuel } collected:
+                    Notify(BridgeNotificationStation.Voltarium, $"SALVAGE: +{collected.Value} FUEL", BridgeNotificationSeverity.InfoGood);
+                    break;
+                case LootCollected { Type: SpaceSim.Core.Loot.LootDropType.RepairKit }:
+                    Notify(BridgeNotificationStation.Bridge, "SALVAGE: REPAIR KIT STORED", BridgeNotificationSeverity.InfoGood);
                     break;
                 case EnteredHyperspace:
                 case EncounterChanged:
@@ -377,6 +407,7 @@ public partial class Flight : Node
 
     private void ProcessSensoriumNotifications(SensoriumCommand sensoriumCommand)
     {
+        ProcessShopDockingNotification();
         if (!_sensoriumEnabled || _duelMode) return;
 
         if (sensoriumCommand.ActiveSonarPing)
@@ -407,6 +438,22 @@ public partial class Flight : Node
             Notify(BridgeNotificationStation.Sensorium, "NEW CONTACT DETECTED", BridgeNotificationSeverity.InfoNeutral);
             _knownBridgeContactIds.Add(newId);
         }
+    }
+
+    private bool IsShopInDockingRange() =>
+        _simulation.World.IsPlayerInRealSpace &&
+        _simulation.World.CurrentEncounter.Shop is { } shop &&
+        shop.IsInInteractionRange(_simulation.World.Ship.Position);
+
+    private void ProcessShopDockingNotification()
+    {
+        bool inDockingRange = IsShopInDockingRange();
+        // A station broadcasts its own docking beacon. It remains visible even when
+        // the optional Sensorium station is disabled, so the player is never left
+        // without the 200 m docking cue in the dedicated market encounter.
+        if (inDockingRange && !_wasShopInDockingRange && !_duelMode)
+            Notify(BridgeNotificationStation.Sensorium, "STATION IN DOCKING RANGE", BridgeNotificationSeverity.InfoNeutral);
+        _wasShopInDockingRange = inDockingRange;
     }
 
     private bool IsShieldFull()
@@ -477,6 +524,14 @@ public partial class Flight : Node
 
     private (bool accepted, string message) ExecuteConsoleCommand(string command)
     {
+        if (command == "SHOP") return BuildShopListing();
+        if (command.StartsWith("BUY ", StringComparison.Ordinal)) return BuyShopItem(command[4..]);
+        if (command == "LOADOUT") return (true, BuildLoadoutReport());
+        if (command == "STATUS") return (true, BuildStatusReport());
+        if (command == "INVENTORY") return (true, $"INVENTORY\n\nREPAIR KIT: {_simulation.World.Inventory.RepairKitCount}");
+        if (command.StartsWith("REPAIR ", StringComparison.Ordinal)) return RepairSubsystem(command[7..]);
+        if (TryDescribeItem(command, out string itemDescription)) return (true, itemDescription);
+
         if (command == "AUTOPILOT ON")
         {
             if (TryEnableAutopilot(out string message)) return (true, message);
@@ -496,8 +551,7 @@ public partial class Flight : Node
             _sensoriumCommands.RequestActiveSonarPing();
             return (true, "ACTIVE SONAR PING SENT");
         }
-        if (command == "SONAR OFF")
-            return (true, "SONAR STANDBY");
+        if (command == "SONAR OFF") return (true, "SONAR STANDBY");
         if (command.StartsWith("REACTOR ", StringComparison.Ordinal))
         {
             if (_duelMode || !_simulation.Settings.Power.ReactorSimulationEnabled)
@@ -513,7 +567,134 @@ public partial class Flight : Node
             _pendingReactorCompletionLevel = level;
             return (true, $"REACTOR RAMPING TO {level:0.#}%");
         }
-        return (false, "UNKNOWN COMMAND — TRY: AUTOPILOT, REACTOR, SONAR");
+        return (false, "UNKNOWN COMMAND - TRY: SHOP, BUY, LOADOUT, STATUS, INVENTORY, REPAIR, AUTOPILOT, REACTOR, SONAR");
+    }
+
+    private (bool accepted, string message) BuildShopListing()
+    {
+        if (!IsShopInDockingRange()) return (false, "DOCKING RANGE REQUIRED");
+        return (true, $"SHOP - STATION MARKET\n\nITEM                 TYPE          PRICE\nREPAIR KIT           CONSUMABLE    {ShopServices.RepairKitCost} CREDITS\nFUEL REFILL          SERVICE       {ShopServices.FuelRefillCost} CREDITS\nHULL REPAIR          SERVICE       {ShopServices.HullRepairCost} CREDITS");
+    }
+
+    private (bool accepted, string message) BuyShopItem(string item)
+    {
+        item = item.Trim().Trim('"');
+        if (!ShopServices.TryParse(item, out ShopService service)) return (false, "UNKNOWN SHOP ITEM");
+        ShopPurchaseResult result = _simulation.TryPurchaseShopService(service);
+        return result.Succeeded
+            ? (true, $"PURCHASE COMPLETE\n{result.Message}\nREMAINING CREDITS: {_simulation.World.Credits}")
+            : (false, result.Message);
+    }
+
+    private (bool accepted, string message) RepairSubsystem(string value)
+    {
+        if (!TryParseRepairTarget(value, out ShipRepairTarget target))
+            return (false, "UNKNOWN SYSTEM - TRY: ARMARIUM, SHIELDS, VOLTARIUM, SENSORIUM, MAIN BOOSTER, REVERSE BOOSTER, PORT THRUSTER, STARBOARD THRUSTER");
+        SystemRepairResult result = ShipRepairSystem.TryRepair(_simulation.World.Ship, _simulation.World.Inventory, target);
+        return (result.Succeeded, result.Message);
+    }
+
+    private string BuildLoadoutReport()
+    {
+        var tuning = _simulation.World.Ship.Tuning;
+        EnemySensorDefinition sensor = _simulation.World.PlayerSensor;
+        return $"CURRENT LOADOUT\n\nBOW WEAPON\n{tuning.BowWeapon.Name}\nDAMAGE {tuning.BowWeapon.Damage:0.#} | RANGE {tuning.BowWeapon.RangeMeters:0} M | CHARGE {tuning.BowWeapon.ChargeSeconds:0.#} S | DRAW {tuning.BowWeapon.PowerDraw:0} PU\n\nSHIELD GENERATOR\n{tuning.Shield.Name}\nSHIELD {tuning.Shield.MaximumHitPoints:0.#} | RECHARGE {tuning.Shield.RechargeSeconds:0.#} S | REBOOT {tuning.Shield.RebootSeconds:0.#} S | DRAW {tuning.Shield.PowerDraw:0} PU\n\nREACTOR\n{tuning.Reactor.Name}\nOUTPUT {tuning.Reactor.MaximumOutputPower:0} PU | RAMP {tuning.Reactor.RampUpSeconds:0.#} S | FUEL {tuning.Reactor.MaximumFuelUsagePerMinute:0.#} U/MIN\n\nSENSOR ARRAY\n{sensor.Name}\nRANGE {sensor.MinimumRangeMeters:0}-{sensor.MaximumRangeMeters:0} M | DRAW {sensor.PowerUsage:0} PU\n\nMAIN BOOSTER\n{tuning.MainBooster.Name}\nTHRUST {tuning.MainBooster.ThrustNewtons / 1000f:0.#} KN | RAMP {tuning.MainBooster.RampUpSeconds:0.#} S | MAX {tuning.MainBooster.MaximumSpeedMetersPerSecond:0} M/S | DRAW {tuning.MainBooster.PowerDraw:0} PU\n\nREVERSE BOOSTER\n{tuning.ReverseBooster.Name}\nTHRUST {tuning.ReverseBooster.ThrustNewtons / 1000f:0.#} KN | MAX {tuning.ReverseBooster.MaximumSpeedMetersPerSecond:0} M/S | DRAW {tuning.ReverseBooster.PowerDraw:0} PU\n\nSIDE BOOSTER\n{tuning.SideBooster.Name}\nTHRUST {tuning.SideBooster.ThrustNewtons / 1000f:0.#} KN | MAX ROTATION {tuning.SideBooster.MaximumRotationDegreesPerSecond:0.#} DEG/S | DRAW {tuning.SideBooster.PowerDraw:0} PU";
+    }
+
+    private string BuildStatusReport()
+    {
+        var ship = _simulation.World.Ship;
+        var power = ship.Power;
+        string armarium = FormatSystemStatus("ARMARIUM", power.WeaponsAvailable, power.MaximumWeaponsDraw, ship.Systems.LanceCondition);
+        string shields = FormatSystemStatus("SHIELDS", power.ShieldsAvailable, power.MaximumShieldsDraw, ship.Systems.ShieldGeneratorCondition);
+        string voltarium = FormatSystemStatus("VOLTARIUM", power.EffectiveReactorOutput,
+            ship.Reactor.MaximumOutputPower, ship.Systems.ReactorCondition);
+        string sensorium = FormatExternalSystemStatus("SENSORIUM", ship.Systems.SensorsCondition);
+        return $"SHIP STATUS\n\nFUEL: {ship.Reactor.Fuel:0.#} / {ship.Reactor.FuelCapacity:0.#}\nHULL: {ship.Hull.CurrentHull:0.#} / {ship.Hull.MaximumHull:0.#}\nSHIELDS: {ship.Shield.CurrentShield:0.#} / {ship.Shield.MaximumShield:0.#}\n\n{armarium}\n\n{shields}\n\n{voltarium}\n\n{sensorium}";
+    }
+
+    private static string FormatSystemStatus(string name, float availablePower, float maximumPower, float condition)
+    {
+        string powerStatus = availablePower <= .001f ? "OFFLINE" :
+            availablePower >= maximumPower - .001f ? "ONLINE" : "LIMITED";
+        return $"{name}\nPOWER: {availablePower:0.#} / {maximumPower:0.#} PU\nSTATUS: {powerStatus}\nCONDITION: {ConditionStatus(condition)}";
+    }
+
+    private static string FormatExternalSystemStatus(string name, float condition) =>
+        $"{name}\nPOWER: EXTERNAL\nSTATUS: {(condition <= .001f ? "OFFLINE" : "ONLINE")}\nCONDITION: {ConditionStatus(condition)}";
+
+    private static string ConditionStatus(float condition) => condition switch
+    {
+        >= .999f => "INTACT",
+        <= .001f => "OFFLINE",
+        _ => "DAMAGED"
+    };
+
+    private static bool TryParseRepairTarget(string value, out ShipRepairTarget target)
+    {
+        target = value switch
+        {
+            "ARMARIUM" or "LANCE" => ShipRepairTarget.Armarium,
+            "SHIELDS" or "SHIELD GENERATOR" => ShipRepairTarget.Shields,
+            "VOLTARIUM" or "REACTOR" => ShipRepairTarget.Voltarium,
+            "SENSORIUM" or "SENSORS" => ShipRepairTarget.Sensorium,
+            "MAIN BOOSTER" => ShipRepairTarget.MainBooster,
+            "REVERSE BOOSTER" => ShipRepairTarget.ReverseBooster,
+            "PORT THRUSTER" or "SIDE LEFT" => ShipRepairTarget.PortThruster,
+            "STARBOARD THRUSTER" or "SIDE RIGHT" => ShipRepairTarget.StarboardThruster,
+            _ => default
+        };
+        return value is "ARMARIUM" or "LANCE" or "SHIELDS" or "SHIELD GENERATOR" or "VOLTARIUM" or "REACTOR" or
+            "SENSORIUM" or "SENSORS" or "MAIN BOOSTER" or "REVERSE BOOSTER" or "PORT THRUSTER" or "SIDE LEFT" or
+            "STARBOARD THRUSTER" or "SIDE RIGHT";
+    }
+
+    private static bool TryDescribeItem(string name, out string description)
+    {
+        BowWeaponDefinition? weapon = BowWeaponDefinitions.All.FirstOrDefault(item => item.Name == name);
+        if (weapon is not null)
+        {
+            description = $"{weapon.Name}\nTYPE: BOW WEAPON\n\nDAMAGE: {weapon.Damage:0.#}\nRANGE: {weapon.RangeMeters:0} M\nCHARGE TIME: {weapon.ChargeSeconds:0.#} S\nPOWER DRAW: {weapon.PowerDraw:0} PU\nTURRET ARC: +/-{weapon.TurretMaximumAngleDegrees:0.#} DEG\nTURRET RATE: {weapon.TurretDegreesPerSecond:0.##} DEG/S";
+            return true;
+        }
+        ShieldDefinition? shield = ShieldDefinitions.All.FirstOrDefault(item => item.Name == name);
+        if (shield is not null)
+        {
+            description = $"{shield.Name}\nTYPE: SHIELD GENERATOR\n\nSHIELD HP: {shield.MaximumHitPoints:0.#}\nRECHARGE TIME: {shield.RechargeSeconds:0.#} S\nREBOOT: {shield.RebootSeconds:0.#} S\nPOWER DRAW: {shield.PowerDraw:0} PU";
+            return true;
+        }
+        ReactorDefinition? reactor = ReactorDefinitions.All.FirstOrDefault(item => item.Name == name);
+        if (reactor is not null)
+        {
+            description = $"{reactor.Name}\nTYPE: REACTOR\n\nMAX OUTPUT: {reactor.MaximumOutputPower:0} PU\nFUEL USAGE MAX: {reactor.MaximumFuelUsagePerMinute:0.#} U/MIN\nRAMP UP: {reactor.RampUpSeconds:0.#} S";
+            return true;
+        }
+        EnemySensorDefinition? sensor = EnemySensorDefinitions.All.FirstOrDefault(item => item.Name == name);
+        if (sensor is not null)
+        {
+            description = $"{sensor.Name}\nTYPE: SENSOR ARRAY\n\nMIN RANGE: {sensor.MinimumRangeMeters:0} M\nMAX RANGE: {sensor.MaximumRangeMeters:0} M\nPOWER DRAW: {sensor.PowerUsage:0} PU";
+            return true;
+        }
+        MainBoosterDefinition? main = BoosterDefinitions.MainAll.FirstOrDefault(item => item.Name == name);
+        if (main is not null)
+        {
+            description = $"{main.Name}\nTYPE: MAIN BOOSTER\n\nTHRUST: {main.ThrustNewtons / 1000f:0.#} KN\nRAMP UP: {main.RampUpSeconds:0.#} S\nMAX SPEED: {main.MaximumSpeedMetersPerSecond:0} M/S\nPOWER DRAW: {main.PowerDraw:0} PU";
+            return true;
+        }
+        ReverseBoosterDefinition? reverse = BoosterDefinitions.ReverseAll.FirstOrDefault(item => item.Name == name);
+        if (reverse is not null)
+        {
+            description = $"{reverse.Name}\nTYPE: REVERSE BOOSTER\n\nTHRUST: {reverse.ThrustNewtons / 1000f:0.#} KN\nMAX REVERSE SPEED: {reverse.MaximumSpeedMetersPerSecond:0} M/S\nPOWER DRAW: {reverse.PowerDraw:0} PU";
+            return true;
+        }
+        SideBoosterDefinition? side = BoosterDefinitions.SideAll.FirstOrDefault(item => item.Name == name);
+        if (side is not null)
+        {
+            description = $"{side.Name}\nTYPE: SIDE BOOSTER\n\nTHRUST: {side.ThrustNewtons / 1000f:0.#} KN\nMAX ROTATION: {side.MaximumRotationDegreesPerSecond:0.#} DEG/S\nPOWER DRAW: {side.PowerDraw:0} PU";
+            return true;
+        }
+        description = string.Empty;
+        return false;
     }
 
     private static string NormalizeConsoleCommand(string input) => string.Join(' ', input.Trim().ToUpperInvariant()
@@ -665,6 +846,13 @@ public partial class Flight : Node
             (autopilotKey.PhysicalKeycode == Key.P || autopilotKey.Keycode == Key.P))
         {
             ToggleAutopilot();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_simulation.World.IsPlayerInRealSpace && !_starMap.Visible && input is InputEventKey { Pressed: true, Echo: false } contactsKey &&
+            (contactsKey.PhysicalKeycode == Key.T || contactsKey.Keycode == Key.T))
+        {
+            _bridgeUi.ToggleContacts();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -887,6 +1075,11 @@ public partial class Flight : Node
         return LoadBridgePreferences().GetValue("bridge", "quick_start_enabled", false).AsBool();
     }
 
+    private static bool LoadStarMapRevealed()
+    {
+        return LoadBridgePreferences().GetValue("bridge", "starmap_revealed", false).AsBool();
+    }
+
     private static bool LoadVoiceInputEnabled()
     {
         return LoadBridgePreferences().GetValue("bridge", "voice_input_enabled", true).AsBool();
@@ -926,6 +1119,16 @@ public partial class Flight : Node
         _quickStartEnabled = enabled;
         var preferences = LoadBridgePreferences();
         preferences.SetValue("bridge", "quick_start_enabled", enabled);
+        if (preferences.Save(BridgePreferencesPath) != Error.Ok)
+            GD.PushWarning("Could not save bridge preferences.");
+    }
+
+    private void SetStarMapRevealed(bool enabled)
+    {
+        _starMapRevealed = enabled;
+        _starMap.RevealAllPoints = enabled;
+        var preferences = LoadBridgePreferences();
+        preferences.SetValue("bridge", "starmap_revealed", enabled);
         if (preferences.Save(BridgePreferencesPath) != Error.Ok)
             GD.PushWarning("Could not save bridge preferences.");
     }
@@ -977,6 +1180,7 @@ public partial class Flight : Node
     private void StartFromMainMenu()
     {
         _duelMode = false;
+        _shootingRangeMode = false;
         if (_quickStartEnabled)
         {
             RestartGame(quickStart: true);
@@ -986,6 +1190,12 @@ public partial class Flight : Node
 
         _mainMenu.Hide();
         _starMap.Open();
+    }
+
+    private void StartShootingRange()
+    {
+        RestartGame(shootingRange: true);
+        _mainMenu.Hide();
     }
 
     private void StartDuel(DuelShipSelection playerLoadout, DuelShipSelection enemyLoadout)
@@ -1009,23 +1219,14 @@ public partial class Flight : Node
         _mainMenu.ShowMain();
     }
 
-    private void RestartCurrentMode()
-    {
-        if (_duelMode)
-        {
-            _gameOver.Hide();
-            _mainMenu.ShowDuelSelection();
-            return;
-        }
-        RestartGame();
-    }
-
-    private void RestartGame(bool quickStart = false, bool duel = false)
+    private void RestartGame(bool quickStart = false, bool duel = false, bool shootingRange = false)
     {
         CompleteDuelLog("aborted");
         _duelMode = duel;
+        _shootingRangeMode = shootingRange;
         _duelFinished = false;
-        _simulation = duel ? CreateDuelSimulation() : quickStart ? CreateQuickStartSimulation() : CreateSimulation();
+        _simulation = duel ? CreateDuelSimulation() : shootingRange ? CreateShootingRangeSimulation() :
+            quickStart ? CreateQuickStartSimulation() : CreateSimulation();
         _keyboard.MainThrottleRiseSeconds = _simulation.Settings.Power.BridgeMainThrottleRiseSeconds;
         _keyboard.MainThrottleFallSeconds = _simulation.Settings.Power.BridgeMainThrottleFallSeconds;
         BindWorld();
@@ -1080,6 +1281,7 @@ public partial class Flight : Node
         NVector3 forward = NVector3.Transform(-NVector3.UnitZ, rotation);
         _ship.Position = ViewSettings.Project(position);
         _ship.Rotation = MathF.Atan2(forward.X, -forward.Z);
+        _ship.SetCameraZoom(_cameraZoom);
         float effectiveMainThrust = _lastCommand.MainThrust
             ? Math.Clamp(_lastCommand.MainThrustIntensity, 0f, 1f) * state.Power.MainThrusterPowerFactor *
               state.Systems.MainBoosterCondition
@@ -1152,6 +1354,7 @@ public partial class Flight : Node
             NVector3 forward = enemy.Ship.Forward;
             view.Position = ViewSettings.Project(enemy.Ship.Position);
             view.Rotation = MathF.Atan2(forward.X, -forward.Z);
+            view.SetCameraZoom(_cameraZoom);
             ShipCommand command = _simulation.World.CurrentEncounter.GetEnemyAi(enemy.EnemyId)?.LastCommand ?? default;
             float mainThrust = command.MainThrust
                 ? Math.Clamp(command.MainThrustIntensity, 0f, 1f) * enemy.Ship.Power.MainThrusterPowerFactor *

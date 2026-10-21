@@ -318,11 +318,19 @@ Aktuell unterstuetzte Befehle:
 - `REACTOR <0-100%>`
 - `SONAR ON`
 - `SONAR OFF`
+- `SHOP` ? zeigt den Marktkatalog nur innerhalb der Docking-Reichweite.
+- `BUY <ITEM>` oder `BUY "<ITEM>"` ? kauft `REPAIR KIT`, `FUEL REFILL` oder `HULL REPAIR` nach derselben Core-Pruefung wie der Marktbildschirm.
+- `LOADOUT` ? zeigt alle installierten Module mit ihren Kennzahlen.
+- `<ITEM NAME>` ? zeigt den Katalogeintrag eines bekannten Moduls, etwa `PEREGRINE L-1000`.
+- `STATUS` ? zeigt Fuel, Hull, Shield sowie Energie- und Schadenszustand der Stationssysteme.
+- `INVENTORY` ? zeigt derzeit den Bestand an Repair Kits.
+- `REPAIR <SYSTEM>` ? verbraucht ein Repair Kit und repariert genau ein beschadigtes System. Erlaubte Ziele sind `ARMARIUM`, `SHIELDS`, `VOLTARIUM`, `SENSORIUM`, `MAIN BOOSTER`, `REVERSE BOOSTER`, `PORT THRUSTER` und `STARBOARD THRUSTER`.
 
 `SONAR ON` sendet eine aktive Sonar-Emission. Wie beim Sensorium selbst werden
 dadurch lokale Kontakte sichtbar und Gegner alarmiert. `SONAR OFF` stellt die
 Command Console auf Standby; eine bereits erfolgte Emission kann nicht zurueckgenommen
-werden.
+werden. Repair Kits sind Inventargegenstaende: Sie werden im Markt gekauft oder als Loot
+eingesammelt und wirken erst nach einem erfolgreichen `REPAIR`-Befehl.
 
 ### Server zu Client: `command_state`
 

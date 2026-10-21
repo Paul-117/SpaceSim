@@ -18,12 +18,14 @@ public sealed partial class MainMenuOverlay : Control
 {
     private const string DuelLoadoutsPath = "user://duel_loadouts.cfg";
     public event Action? StartRequested;
+    public event Action? ShootingRangeRequested;
     public event Action<DuelShipSelection, DuelShipSelection>? DuelRequested;
     public event Action? ResumeRequested;
     public event Action? MainMenuRequested;
     public event Action? QuitRequested;
     public event Action<bool>? SensoriumEnabledChanged;
     public event Action<bool>? QuickStartEnabledChanged;
+    public event Action<bool>? StarMapRevealedChanged;
     public event Action<bool>? VoiceInputEnabledChanged;
     public event Action<bool>? VoiceOutputEnabledChanged;
     public event Action<BoosterConfiguration>? BoosterConfigurationChanged;
@@ -31,6 +33,7 @@ public sealed partial class MainMenuOverlay : Control
     public bool IsOpen => Visible;
     public bool SensoriumEnabled { get; set; } = true;
     public bool QuickStartEnabled { get; set; }
+    public bool StarMapRevealed { get; set; }
     public bool VoiceInputEnabled { get; set; } = true;
     public bool VoiceOutputEnabled { get; set; } = true;
     public BoosterConfiguration BoosterConfiguration { get; set; } = BoosterConfiguration.Default;
@@ -48,6 +51,7 @@ public sealed partial class MainMenuOverlay : Control
     private Label _subtitle = null!;
     private CheckButton _sensoriumToggle = null!;
     private CheckButton _quickStartToggle = null!;
+    private CheckButton _starMapRevealedToggle = null!;
     private CheckButton _voiceInputToggle = null!;
     private CheckButton _voiceOutputToggle = null!;
     private SpinBox _mainBoosterPower = null!;
@@ -98,6 +102,7 @@ public sealed partial class MainMenuOverlay : Control
         _mainActions = new VBoxContainer();
         _mainActions.AddThemeConstantOverride("separation", 9);
         _mainActions.AddChild(MenuButton("START", () => StartRequested?.Invoke()));
+        _mainActions.AddChild(MenuButton("SHOOTING RANGE", () => ShootingRangeRequested?.Invoke()));
         _mainActions.AddChild(MenuButton("1VS1", ShowDuelSelection));
         _mainActions.AddChild(MenuButton("OPTIONS", () => ShowOptions(false)));
         _mainActions.AddChild(MenuButton("QUIT", () => QuitRequested?.Invoke()));
@@ -128,6 +133,13 @@ public sealed partial class MainMenuOverlay : Control
             QuickStartEnabledChanged?.Invoke(enabled);
         };
         _options.AddChild(_quickStartToggle);
+        _starMapRevealedToggle = OptionToggle("STARMAP REVEALED");
+        _starMapRevealedToggle.Toggled += enabled =>
+        {
+            StarMapRevealed = enabled;
+            StarMapRevealedChanged?.Invoke(enabled);
+        };
+        _options.AddChild(_starMapRevealedToggle);
         _voiceInputToggle = OptionToggle("VOICE INPUT");
         _voiceInputToggle.Toggled += enabled =>
         {
@@ -229,6 +241,7 @@ public sealed partial class MainMenuOverlay : Control
         _subtitle.Text = "BRIDGE CONFIGURATION";
         _sensoriumToggle.ButtonPressed = SensoriumEnabled;
         _quickStartToggle.ButtonPressed = QuickStartEnabled;
+        _starMapRevealedToggle.ButtonPressed = StarMapRevealed;
         _voiceInputToggle.ButtonPressed = VoiceInputEnabled;
         _voiceOutputToggle.ButtonPressed = VoiceOutputEnabled;
         _mainActions.Hide();

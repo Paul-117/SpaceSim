@@ -6,6 +6,7 @@ using SpaceSim.Core.Navigation;
 using SpaceSim.Core.Combat;
 using SpaceSim.Core.AI;
 using SpaceSim.Core.Generation;
+using SpaceSim.Core.Inventory;
 
 namespace SpaceSim.Core.Simulation;
 
@@ -16,6 +17,8 @@ public sealed class WorldState
     /// a fresh game always starts with the configured prototype balance of 100 credits.
     /// </summary>
     public int Credits { get; internal set; } = 100;
+    /// <summary>Consumable cargo retained across encounters and available to authorised repair commands.</summary>
+    public InventoryState Inventory { get; } = new();
     public ShipState Ship { get; }
     /// <summary>The installed player flight computer. It governs only automated commands.</summary>
     public BoardComputerProfile PlayerBoardComputer { get; }
@@ -47,7 +50,8 @@ public sealed class WorldState
     /// <summary>Convenience access to the first active enemy; use CurrentEnemies for encounter logic.</summary>
     public EnemyShipState? CurrentEnemy => CurrentEnemies.FirstOrDefault();
     public long Tick { get; internal set; }
-    public double TimeSeconds => (double)Tick / SimulationSettings.TickRate;
+    /// <summary>Elapsed local time for the selected encounter; hyperspace travel never advances it.</summary>
+    public double TimeSeconds => CurrentEncounter.TimeSeconds;
 
     internal WorldState(ShipState ship, EncounterState[] encounters, BoardComputerProfile? playerBoardComputer = null,
         ShipSubclass playerSubclass = ShipSubclass.Patrol, EnemySensorDefinition? playerSensor = null)

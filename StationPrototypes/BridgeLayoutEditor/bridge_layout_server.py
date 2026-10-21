@@ -51,9 +51,12 @@ class BridgeEditorHandler(SimpleHTTPRequestHandler):
             if folder is None:
                 self.send_error(404, "UI folder not found")
                 return
-            assets = sorted(path.name for path in folder.glob("*.png"))
-            reference = next((name for name in assets if name.lower() == "reference.png"), None)
-            if reference is None and "Bridge UI New.png" in assets:
+            # Keep subfolders such as Bridge/Overview available to the editor.
+            # Return POSIX-relative paths because these values are also browser URLs.
+            assets = sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*.png"))
+            root_assets = {path.name for path in folder.glob("*.png")}
+            reference = "Reference.png" if "Reference.png" in root_assets else None
+            if reference is None and "Bridge UI New.png" in root_assets:
                 reference = "Bridge UI New.png"
             self.send_json({"files": assets, "reference": reference})
             return

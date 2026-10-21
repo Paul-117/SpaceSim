@@ -18,6 +18,7 @@ public partial class ShipView : Node2D
 
     private float _time;
     private float _reentryTime = float.NegativeInfinity;
+    private Sprite2D _hull = null!;
     private AnimatedSprite2D _mainBooster = null!;
     private AnimatedSprite2D _leftTopBooster = null!;
     private AnimatedSprite2D _leftBottomBooster = null!;
@@ -30,13 +31,14 @@ public partial class ShipView : Node2D
     public override void _Ready()
     {
         Texture2D playerShipTexture = GD.Load<Texture2D>(PlayerShipSpritePath);
-        AddChild(new Sprite2D
+        _hull = new Sprite2D
         {
             Texture = playerShipTexture,
             Scale = Vector2.One * PlayerShipSpriteScale,
             Rotation = -Mathf.Pi / 2f,
             ZIndex = -1
-        });
+        };
+        AddChild(_hull);
 
         _mainBooster = CreateLoopingAnimation(MainBoosterPreset, out _mainBoosterPreset);
         _leftTopBooster = CreateLoopingAnimation(LeftTopBoosterPreset, out _);
@@ -68,6 +70,14 @@ public partial class ShipView : Node2D
         SetLoopVisible(_rightTopBooster, command.YawLeft);
         SetLoopVisible(_leftBottomBooster, command.YawLeft);
         QueueRedraw();
+    }
+
+    /// <summary>Keeps the static hull readable when the tactical camera zooms out.
+    /// Effects remain world-space and are intentionally not compensated.</summary>
+    public void SetCameraZoom(float zoom)
+    {
+        float compensation = 1f / MathF.Min(1f, MathF.Max(0.001f, zoom));
+        _hull.Scale = Vector2.One * (PlayerShipSpriteScale * compensation);
     }
 
     public void PlayLanceShot(float lanceYawDegrees)

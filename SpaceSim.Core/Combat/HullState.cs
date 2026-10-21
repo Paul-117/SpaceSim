@@ -2,7 +2,7 @@ namespace SpaceSim.Core.Combat;
 
 /// <summary>Damageable ship systems. Station names in the UI map Weapons to Armarium
 /// and Reactor to Voltarium.</summary>
-public enum ShipSubsystem { MainBooster, ReverseBooster, SideLeft, SideRight, Lance, Shields, Reactor }
+public enum ShipSubsystem { MainBooster, ReverseBooster, SideLeft, SideRight, Lance, Shields, Reactor, Sensors }
 
 public sealed class HullState
 {
@@ -46,6 +46,7 @@ public sealed class SubsystemState
         ShipSubsystem.Lance => LanceCondition,
         ShipSubsystem.Shields => ShieldGeneratorCondition,
         ShipSubsystem.Reactor => ReactorCondition,
+        ShipSubsystem.Sensors => SensorsCondition,
         _ => 0f
     };
     internal void Set(ShipSubsystem system, float value)
@@ -58,6 +59,7 @@ public sealed class SubsystemState
         else if (system == ShipSubsystem.Lance) LanceCondition = value;
         else if (system == ShipSubsystem.Shields) ShieldGeneratorCondition = value;
         else if (system == ShipSubsystem.Reactor) ReactorCondition = value;
+        else if (system == ShipSubsystem.Sensors) SensorsCondition = value;
     }
 
     internal float ApplyDebuff(ShipSubsystem system)

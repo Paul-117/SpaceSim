@@ -10,6 +10,7 @@ using SpaceSim.Core.Combat;
 using SpaceSim.Core.Power;
 using SpaceSim.Core.Weapons;
 using SpaceSim.Core.Generation;
+using SpaceSim.Core.Loot;
 using SpaceSim.Stations;
 using SpaceSim.Stations.Armarium;
 using SpaceSim.Stations.Debug;
@@ -105,6 +106,37 @@ var tests = new (string Name, Action Run)[]
         Near(enemy.Ship.Shield.CurrentShield, 0f);
         Check(enemy.Ship.Hull.MaximumHull is >= 20f and <= 35f,
             "A Corvette must retain its configured structural-health range after an unshielded lance hit.");
+    }),
+    ("Destroyed enemies produce one deterministic 0-10 salvage drop", () =>
+    {
+        var settings = new SimulationSettings
+        {
+            TargetCount = 0,
+            ShipCollisionDistanceMeters = 50f,
+            Power = new PowerSettings { ReactorSimulationEnabled = false },
+            EnemyExplosion = new EnemyExplosionSettings { Enabled = false }
+        };
+        var first = new Simulation(settings, randomSeed: 501,
+            enemyInitial: new ShipInitialState(new Vector3(0f, 0f, -40f)), duelMode: true);
+        first.Step(default);
+        LootDropped firstDrop = first.Events.OfType<LootDropped>().Single();
+        Check(first.World.CurrentEncounter.LootDrops.Count == 1 && firstDrop.Value is >= 0 and <= 10,
+            "Destroying an enemy must create exactly one encounter-local drop with a legal value.");
+
+        var second = new Simulation(settings, randomSeed: 501,
+            enemyInitial: new ShipInitialState(new Vector3(0f, 0f, -40f)), duelMode: true);
+        second.Step(default);
+        LootDropped secondDrop = second.Events.OfType<LootDropped>().Single();
+        Check(firstDrop.Type == secondDrop.Type && firstDrop.Value == secondDrop.Value,
+            "The loot random stream must be deterministic for a repeated simulation seed.");
+
+        var random = new Random(93);
+        for (int index = 0; index < 100; index++)
+        {
+            LootDropState drop = LootSystem.CreateDrop(index, Vector3.Zero, random, new LootSettings());
+            Check(drop.Type == LootDropType.RepairKit || drop.Value is >= 0 and <= 10,
+                "Resource salvage values must remain in the configured inclusive zero-to-ten range.");
+        }
     }),
     ("Board computer subclasses trade firing quality against manoeuvring quality", () =>
     {
@@ -688,7 +720,8 @@ var tests = new (string Name, Action Run)[]
         {
             Power = new PowerSettings { DefaultReactorOperatingLevelPercent = 32f }
         });
-        EnemyShipState enemy = sim.World.Encounters[1].Enemies.Single();
+        EnemyShipState enemy = sim.World.Encounters.SelectMany(encounter => encounter.Enemies)
+            .First(candidate => candidate.Difficulty == EnemyDifficulty.Easy);
         Check(enemy.Sensor.Type == EnemySensorType.ArgusS200 && enemy.SensorPowerUsage == 20f &&
               enemy.Ship.Power.MaximumSensorsDraw == 20f,
             "Existing enemy ships must use the ARGUS S-200 and reserve its 20 PU sensor draw.");
@@ -766,7 +799,7 @@ var tests = new (string Name, Action Run)[]
     {
         var sim = new Simulation(new SimulationSettings { TargetCount = 1, Power = WeaponsOnlyPower() },
             new ShipInitialState(YawRadians: MathF.PI / 2),
-            initialTargets: new[] { new Vector3(-300, 0, 0) });
+            initialTargets: new[] { new Vector3(-300, 0, 0) }, shootingRangeMode: true);
         Fire(sim);
         Check(sim.World.HitCount == 1, "Rotated weapon ray must hit.");
     }),
@@ -794,8 +827,8 @@ var tests = new (string Name, Action Run)[]
     }),
     ("Spawn positions are safe and repeatable with a fixed seed", () =>
     {
-        var sim = new Simulation();
-        var other = new Simulation();
+        var sim = new Simulation(shootingRangeMode: true);
+        var other = new Simulation(shootingRangeMode: true);
         Check(sim.World.Targets.Count == sim.Settings.TargetCount, "Population must be full.");
         for (int i = 0; i < sim.World.Targets.Count; i++)
         {
@@ -808,7 +841,7 @@ var tests = new (string Name, Action Run)[]
     }),
     ("Targets remain static even when flying far away", () =>
     {
-        var sim = new Simulation(initialShip: new ShipInitialState(Velocity: new Vector3(1000, 0, 0)));
+        var sim = new Simulation(initialShip: new ShipInitialState(Velocity: new Vector3(1000, 0, 0)), shootingRangeMode: true);
         var original = sim.World.Targets.ToArray();
         Step(sim, 1);
         Check(sim.World.Targets.SequenceEqual(original), "Targets must not follow the ship.");
@@ -862,7 +895,7 @@ var tests = new (string Name, Action Run)[]
         JumpToCombat(sim);
         SensoriumState state = SensoriumStateBuilder.Build(sim.World);
         SensoriumContact contact = state.Contacts.Single();
-        Check(contact.SignatureCode == "ARGUS" && contact.ShipClass == "CORVETTE" && contact.Name.StartsWith("Argus", StringComparison.Ordinal) &&
+        Check(contact.SignatureCode == "ARGUS" && contact.ShipClass == "CORVETTE" && !string.IsNullOrWhiteSpace(contact.Name) &&
               MathF.Abs(contact.BearingDegrees) < .01f && MathF.Abs(contact.DistanceMeters - 900f) < .1f &&
               contact.ReactorOutputFraction is >= 0f and <= 1f && contact.ShieldFraction is >= 0f and <= 1f,
             "Sensorium must receive compact class, bearing, range and system telemetry for its own contact view.");
@@ -927,7 +960,7 @@ var tests = new (string Name, Action Run)[]
         EnterEncounter(sim, 2);
         sim.Step(default);
         EnemyDebugState state = EnemyDebugStateBuilder.Build(sim.World);
-        Check(state.EnemyAvailable && state.EnemyId == 1 && !state.PlayerDetected &&
+        Check(state.EnemyAvailable && !state.PlayerDetected &&
               state.Difficulty == "EASY" && state.AiState == "ACQUIRE" && state.ReactorOperatingLevelPercent == 50f &&
               state.PropulsionRequested == 50f && state.PropulsionDraw > 0f && state.WeaponsDraw == 0f && state.ShieldsDraw == 0f &&
               state.Loadout is { Source: "STANDARD", Modules.Count: 9 } &&
@@ -944,38 +977,30 @@ var tests = new (string Name, Action Run)[]
     }),
     ("Station server serves Armarium and relays hello state and fire", () =>
         StationServerSmokeAsync().GetAwaiter().GetResult()),
-    ("Four combat encounters plus one separate station encounter assign their configured content", () =>
+    ("Ten unknown jump points assign their hidden campaign content", () =>
     {
         var sim = new Simulation(new SimulationSettings
         {
             Power = new PowerSettings { DefaultReactorOperatingLevelPercent = 32f }
         });
         Check(sim.World.CurrentEncounter.Id == 1, "Start in encounter 1.");
-        Check(sim.World.Encounters.Count == 5, "There must be four combat destinations and one station destination.");
-        Check(sim.World.Encounters[0].Targets.Count == 10 && sim.World.Encounters[1].Targets.Count == 0 &&
-              sim.World.Encounters[2].Targets.Count == 0 && sim.World.Encounters[3].Targets.Count == 0,
-            "Targets belong only to encounter 1.");
-        Check(sim.World.Encounters[0].Enemies.Count == 0 && sim.World.Encounters[1].Enemies.Count == 1 &&
-              sim.World.Encounters[2].Enemies.Count == 1 && sim.World.Encounters[3].Enemies.Count == 1,
-            "Wrong enemy populations.");
-        Check(sim.World.Encounters.Take(4).All(encounter => encounter.Shop is null) &&
-              sim.World.Encounters[4].Shop is not null && sim.World.Encounters[4].Enemies.Count == 0 &&
-              sim.World.Encounters[4].Targets.Count == 0,
-            "The neutral station must be a separate, empty fifth encounter.");
-        Check(sim.World.Encounters[1].Enemies.Single().Difficulty == EnemyDifficulty.Easy &&
-              sim.World.Encounters[2].Enemies.Single().Difficulty == EnemyDifficulty.Medium &&
-              sim.World.Encounters[3].Enemies.Single().Difficulty == EnemyDifficulty.Hard,
-            "Each jump point must use its configured enemy difficulty.");
-        EnemyShipState[] enemies = sim.World.Encounters.Skip(1).SelectMany(encounter => encounter.Enemies).ToArray();
+        Check(sim.World.Encounters.Count == Simulation.StarMapJumpPointCount,
+            "The campaign sector needs exactly ten jump points.");
+        Check(sim.World.Encounters.All(encounter => encounter.Targets.Count == 0 && !encounter.IsVisited),
+            "Campaign points must start undiscovered and without shooting-range targets.");
+        Check(sim.World.Encounters.Count(encounter => encounter.Shop is not null) == 1,
+            "The market must occupy exactly one hidden jump point.");
+        EnemyShipState[] enemies = sim.World.Encounters.SelectMany(encounter => encounter.Enemies).ToArray();
+        Check(enemies.Count(enemy => enemy.ShipClass == EnemyShipClass.Interceptor) == 2 &&
+              enemies.Count(enemy => enemy.ShipClass == EnemyShipClass.Corvette) == 1 &&
+              enemies.Count(enemy => enemy.ShipClass == EnemyShipClass.Frigate) == 1,
+            "The sector must contain two Interceptors, one Corvette and one Frigate.");
         Check(enemies.Select(enemy => enemy.Name).All(name => !string.IsNullOrWhiteSpace(name)) &&
               enemies.Select(enemy => enemy.Name).Distinct().Count() == enemies.Length,
             "Every configured enemy must have a distinct contact name.");
-        Check(enemies.Select(enemy => enemy.ShipClass).Distinct().Count() == enemies.Length,
-            "Each configured enemy must expose its contact class.");
-        Check(enemies.Select(enemy => enemy.ShipClass).SequenceEqual(
-                [EnemyShipClass.Interceptor, EnemyShipClass.Corvette, EnemyShipClass.Frigate]),
-            "Easy, Medium and Hard encounters must use Interceptor, Corvette and Frigate contact classes.");
-        EnemyShipState generatedCorvette = sim.World.Encounters[2].Enemies.Single();
+        Check(enemies.Select(enemy => enemy.ShipClass).Distinct().Count() == 3,
+            "Every generated enemy must expose a recognised contact class.");
+        EnemyShipState generatedCorvette = enemies.Single(enemy => enemy.ShipClass == EnemyShipClass.Corvette);
         float corvettePeakDemand = ShipLoadoutGenerator.PeakPowerDemand(generatedCorvette.Ship.Tuning.MainBooster,
             generatedCorvette.Ship.Tuning.ReverseBooster, generatedCorvette.Ship.Tuning.SideBooster,
             generatedCorvette.Ship.Tuning.BowWeapon, generatedCorvette.Ship.Tuning.Shield, generatedCorvette.Sensor);
@@ -985,8 +1010,8 @@ var tests = new (string Name, Action Run)[]
         Check(generatedCorvette.GeneratedLoadout is { ShipClass: EnemyShipClass.Corvette } &&
               generatedCorvette.GeneratedLoadout.PeakPowerDemand == corvettePeakDemand,
             "A procedurally generated enemy must retain its manifest for reproducible inspection.");
-        Check(sim.World.Encounters.SelectMany(e => e.Targets).Select(t => t.Id).Distinct().Count() == 10,
-            "Target IDs must be unique across encounters.");
+        Check(sim.World.Encounters.Count(encounter => encounter.Enemies.Count == 0 && encounter.Shop is null) == 5,
+            "Five unexplained jump points must remain empty.");
     }),
     ("Distant enemies begin on deterministic random patrol courses with patrol reactor power", () =>
     {
@@ -994,8 +1019,8 @@ var tests = new (string Name, Action Run)[]
         {
             Power = new PowerSettings { DefaultReactorOperatingLevelPercent = 32f }
         });
-        var enemies = sim.World.Encounters.Skip(1).SelectMany(encounter => encounter.Enemies).ToArray();
-        Check(enemies.Length == 3, "Each hostile encounter must contain its patrol enemy.");
+        var enemies = sim.World.Encounters.SelectMany(encounter => encounter.Enemies).ToArray();
+        Check(enemies.Length == 4, "Each hostile jump point must contain its patrol enemy.");
         foreach (EnemyShipState enemy in enemies)
         {
             float distance = enemy.Ship.Position.Length();
@@ -1112,18 +1137,41 @@ var tests = new (string Name, Action Run)[]
         sim.Step(default, new NavigationCommand(EntryPosition: new Vector3(125, 0, -75)));
         Check(sim.World.HyperspacePhase == HyperspacePhase.RealSpace && sim.World.CurrentEncounter.Id == 1,
             "Confirming the first entry point must begin the encounter in real space.");
+        Check(sim.World.CurrentEncounter.IsVisited && sim.World.Encounters.Count(encounter => encounter.IsVisited) == 1,
+            "A point must become visible as visited only after real-space entry is confirmed.");
         NearVector(sim.World.Ship.Position, new Vector3(125, 0, -75));
+    }),
+    ("A destination encounter remains frozen until real-space entry", () =>
+    {
+        var sim = new Simulation(new SimulationSettings { StartInHyperspace = true }, randomSeed: 851);
+        var destination = sim.World.Encounters.First(encounter => encounter.Enemies.Any());
+        EnemyShipState enemy = destination.Enemies.Single();
+        Vector3 positionBefore = enemy.Ship.Position;
+        Vector3 velocityBefore = enemy.Ship.Velocity;
+        sim.Step(default, new NavigationCommand(destination.Id));
+        Step(sim, 300);
+        NearVector(enemy.Ship.Position, positionBefore);
+        NearVector(enemy.Ship.Velocity, velocityBefore);
+        Check(destination.TimeSeconds == 0d && !destination.IsVisited,
+            "Planning an entry must not start local encounter time or reveal the point.");
+        sim.Step(default, new NavigationCommand(EntryPosition: Vector3.Zero));
+        Check(destination.IsVisited && destination.TimeSeconds == 0d,
+            "The local encounter begins only after the ship appears in real space.");
+        sim.Step(default);
+        Check(destination.TimeSeconds > 0d && enemy.Ship.Position != positionBefore,
+            "The patrol and local clock must advance after entry.");
     }),
     ("Quick Start enters the first combat encounter three kilometres from its enemy", () =>
     {
         var sim = new Simulation(new SimulationSettings { StartInHyperspace = true });
-        sim.Step(default, new NavigationCommand(QuickStartEncounterId: 2, QuickStartDistanceMeters: 3_000f));
+        int destinationId = sim.World.Encounters.First(encounter => encounter.Enemies.Any()).Id;
+        sim.Step(default, new NavigationCommand(QuickStartEncounterId: destinationId, QuickStartDistanceMeters: 3_000f));
         EnemyShipState enemy = sim.World.CurrentEnemy ?? throw new Exception("Quick Start needs an active combat enemy.");
-        Check(sim.World.HyperspacePhase == HyperspacePhase.RealSpace && sim.World.CurrentEncounter.Id == 2,
-            "Quick Start must bypass hyperspace planning and begin in Encounter 2.");
+        Check(sim.World.HyperspacePhase == HyperspacePhase.RealSpace && sim.World.CurrentEncounter.Id == destinationId,
+            "Quick Start must bypass hyperspace planning and begin in the chosen combat point.");
         Near(Vector3.Distance(sim.World.Ship.Position, enemy.Ship.Position), 3_000f, .01f);
         NearVector(sim.World.Ship.Velocity, Vector3.Zero);
-        Check(sim.Events.OfType<EncounterChanged>().Single() == new EncounterChanged(1, 2),
+        Check(sim.Events.OfType<EncounterChanged>().Single() == new EncounterChanged(1, destinationId),
             "Quick Start must publish the usual encounter-change event for presentation.");
     }),
     ("Hyperspace entry planning uses the fixed known station position", () =>
@@ -1131,7 +1179,8 @@ var tests = new (string Name, Action Run)[]
         var sim = CombatSimulation(enemy: new ShipInitialState(new Vector3(0, 0, -1_000)));
         Step(sim, 600);
         sim.Step(default, new NavigationCommand(EnterHyperspace: true));
-        sim.Step(default, new NavigationCommand(5));
+        int shopPointId = sim.World.Encounters.Single(encounter => encounter.Shop is not null).Id;
+        sim.Step(default, new NavigationCommand(shopPointId));
         Check(sim.World.HyperspacePhase == HyperspacePhase.PlanningEntry,
             "Selecting a destination must enter the hyperspace entry-planning phase.");
         Vector3 known = sim.World.CurrentEncounter.LastKnownShopPosition ?? throw new Exception(
@@ -1152,22 +1201,70 @@ var tests = new (string Name, Action Run)[]
         Check(Vector3.Distance(known, actual) <= 300.001f,
             "Combat last-known positions must remain inside the configured three-hundred-metre uncertainty radius.");
     }),
-    ("Shops use a one kilometre footprint and one hundred metre docking range", () =>
+    ("Shops use sprite-matched asteroid silhouettes and two hundred metre docking range", () =>
     {
         var sim = new Simulation();
         var shop = sim.World.Encounters.Single(encounter => encounter.Shop is not null).Shop!;
         Near(shop.WidthMeters, 1_000f);
         Near(shop.DepthMeters, 1_000f);
-        Near(shop.InteractionRangeMeters, 100f);
-        Check(shop.IsInInteractionRange(shop.Position + new Vector3(600f, 0f, 0f)),
-            "One hundred metres beyond the 500 metre footprint edge must permit shop interaction.");
-        Check(!shop.IsInInteractionRange(shop.Position + new Vector3(600.1f, 0f, 0f)),
+        Near(shop.InteractionRangeMeters, 200f);
+        float dockingX = shop.CollisionRadiusXMeters + shop.InteractionRangeMeters;
+        Check(shop.IsInInteractionRange(shop.Position + new Vector3(dockingX, 0f, 0f)),
+            "One hundred metres beyond the asteroid outline must permit shop interaction.");
+        Check(!shop.IsInInteractionRange(shop.Position + new Vector3(dockingX + .1f, 0f, 0f)),
             "Shop interaction must end immediately beyond the configured docking range.");
+        Check(!shop.IsColliding(shop.Position + new Vector3(480f, 0f, 480f)),
+            "Transparent corners of the square station sprite must not be solid collision space.");
+        for (int variant = 0; variant < ShopState.VisualVariantCount; variant++)
+        {
+            var variantShop = new Simulation(randomSeed: variant).World.Encounters
+                .Single(encounter => encounter.Shop is not null).Shop!;
+            float variantDockingX = variantShop.CollisionRadiusXMeters + variantShop.InteractionRangeMeters;
+            Check(variantShop.IsInInteractionRange(new Vector3(variantDockingX, 0f, 0f)),
+                $"Shop sprite variant {variant} must provide its own docking contour.");
+            Check(!variantShop.IsColliding(new Vector3(480f, 0f, 480f)),
+                $"Shop sprite variant {variant} must keep transparent corners non-solid.");
+        }
+    }),
+    ("Docked station services spend credits and refill the authoritative reactor fuel", () =>
+    {
+        var sim = new Simulation(new SimulationSettings { StartInHyperspace = true }, spawnEnemy: false);
+        var shop = sim.World.Encounters.Single(encounter => encounter.Shop is not null).Shop!;
+        int shopPointId = sim.World.Encounters.Single(encounter => encounter.Shop is not null).Id;
+        sim.Step(default, new NavigationCommand(shopPointId));
+        sim.Step(default, new NavigationCommand(EntryPosition: shop.Position + new Vector3(shop.CollisionRadiusXMeters + 50f, 0f, 0f)));
+        sim.Step(default); // Consume a small amount of fuel while safely outside the asteroid.
+        Check(sim.World.Ship.Reactor.Fuel < sim.World.Ship.Reactor.FuelCapacity,
+            "The docked ship needs a non-full fuel reserve for the service test.");
+
+        ShopPurchaseResult refill = sim.TryPurchaseShopService(ShopService.FuelRefill);
+        Check(refill.Succeeded && sim.World.Credits == 98 &&
+              sim.World.Ship.Reactor.Fuel == sim.World.Ship.Reactor.FuelCapacity,
+            "A docked fuel purchase must deduct its price and restore the reactor fuel reserve.");
+        Check(!sim.TryPurchaseShopService(ShopService.FuelRefill).Succeeded,
+            "A second fuel purchase must be rejected while the reserve is already full.");
+        Check(!sim.TryPurchaseShopService(ShopService.HullRepair).Succeeded,
+            "A hull repair must be rejected while the hull is already intact.");
+        ShopPurchaseResult repairKit = sim.TryPurchaseShopService(ShopService.RepairKit);
+        Check(repairKit.Succeeded && sim.World.Inventory.RepairKitCount == 1 && sim.World.Credits == 83,
+            "A docked repair-kit purchase must deduct fifteen credits and add one inventory item.");
+    }),
+    ("Repair target aliases and market item aliases resolve to their authoritative entries", () =>
+    {
+        Check(ShopServices.TryParse("repair kit", out ShopService kit) && kit == ShopService.RepairKit &&
+              ShopServices.CostOf(kit) == 15, "Repair-kit aliases must resolve to the central market catalogue.");
+        Check(ShopServices.TryParse("fuel refill", out ShopService fuel) && fuel == ShopService.FuelRefill,
+            "Fuel-refill aliases must resolve to the central market catalogue.");
+        var sim = new Simulation(new SimulationSettings { TargetCount = 0 }, spawnEnemy: false);
+        SystemRepairResult repair = ShipRepairSystem.TryRepair(sim.World.Ship, sim.World.Inventory, ShipRepairTarget.Armarium);
+        Check(!repair.Succeeded && repair.Message.Contains("REPAIR NOT REQUIRED", StringComparison.Ordinal),
+            "An intact subsystem must not consume a repair kit.");
     }),
     ("Entering the station footprint destroys the player ship", () =>
     {
         var sim = new Simulation(new SimulationSettings { StartInHyperspace = true });
-        sim.Step(default, new NavigationCommand(5));
+        int shopPointId = sim.World.Encounters.Single(encounter => encounter.Shop is not null).Id;
+        sim.Step(default, new NavigationCommand(shopPointId));
         sim.Step(default, new NavigationCommand(EntryPosition: Vector3.Zero));
         Check(sim.World.GameState == GameState.GameOver && sim.World.Ship.Hull.CurrentHull == 0f,
             "A player entering the station's solid footprint must be destroyed immediately.");
@@ -1191,11 +1288,13 @@ var tests = new (string Name, Action Run)[]
         sim.Step(default, new NavigationCommand(EnterHyperspace: true));
         Check(sim.World.IsPlayerInHyperspace && sim.World.HyperspacePhase == HyperspacePhase.SelectingDestination,
             "Ready warp must first leave the encounter for hyperspace.");
-        sim.Step(default, new NavigationCommand(2));
+        int destinationId = sim.World.Encounters.First(encounter => encounter.Id != 1 &&
+            encounter.Shop is null && encounter.Enemies.Count == 0).Id;
+        sim.Step(default, new NavigationCommand(destinationId));
         Check(sim.World.HyperspacePhase == HyperspacePhase.PlanningEntry,
             "Selecting a destination must open entry planning without spawning the ship.");
         sim.Step(default, new NavigationCommand(EntryPosition: new Vector3(250, 0, -120)));
-        Check(sim.World.CurrentEncounter.Id == 2 && sim.World.Targets.Count == 0 &&
+        Check(sim.World.CurrentEncounter.Id == destinationId && sim.World.Targets.Count == 0 &&
               sim.World.CurrentEnemies.Count() == 0, "Wrong destination.");
         NearVector(sim.World.Ship.Position, new Vector3(250, 0, -120));
         NearVector(sim.World.Ship.Velocity, Vector3.Zero);
@@ -1203,7 +1302,7 @@ var tests = new (string Name, Action Run)[]
         NearVector(sim.World.Ship.Forward, -Vector3.UnitZ);
         Near(sim.World.WarpDrive.ChargeFraction, 0);
         Check(!sim.World.WarpDrive.IsReady, "Jump must consume charge.");
-        Check(sim.Events.OfType<EncounterChanged>().Single() == new EncounterChanged(1, 2), "Wrong jump event.");
+        Check(sim.Events.OfType<EncounterChanged>().Single() == new EncounterChanged(1, destinationId), "Wrong jump event.");
         Check(sim.World.Lance.IsReady, "Warp must not drain the independent lance.");
         Step(sim, 599);
         Check(!sim.World.WarpDrive.IsReady, "Recharge must last full ten seconds.");
@@ -1225,13 +1324,15 @@ var tests = new (string Name, Action Run)[]
     {
         var sim = WithTargets(new Vector3(0, 0, -300), new Vector3(200, 0, 200));
         var survivor = sim.World.Targets[1];
-        var secondTargets = sim.World.Encounters[1].Targets.ToArray();
+        int emptyPointId = sim.World.Encounters.First(encounter => encounter.Id != 1 &&
+            encounter.Shop is null && encounter.Enemies.Count == 0).Id;
+        var secondTargets = sim.World.Encounters.Single(encounter => encounter.Id == emptyPointId).Targets.ToArray();
         Fire(sim);
         Step(sim, 600);
-        EnterEncounter(sim, 2);
+        EnterEncounterExact(sim, emptyPointId);
         Check(sim.World.Targets.SequenceEqual(secondTargets), "Encounter 2 must retain its initial layout.");
         Step(sim, 600);
-        EnterEncounter(sim, 1);
+        EnterEncounterExact(sim, 1);
         Check(sim.World.Targets.Count == 1 && sim.World.Targets[0] == survivor, "Destroyed target respawned.");
         Check(sim.World.CurrentEncounter.HitCount == 1 && sim.World.HitCount == 1, "Progress must survive travel.");
         Check(!sim.Events.OfType<TargetSpawned>().Any(), "Revisiting must not spawn targets.");
@@ -1246,17 +1347,16 @@ var tests = new (string Name, Action Run)[]
         Near(sim.World.Ship.AngularVelocity.Y, 0.2f);
         Check(sim.World.Tick == 600, "World time must advance.");
     }),
-    ("Each jump point starts its configured enemy difficulty in ACQUIRE", () =>
+    ("Each hidden hostile jump point starts its configured enemy difficulty in ACQUIRE", () =>
     {
         var sim = new Simulation();
-        Check(sim.World.Encounters[0].Enemy is null, "Encounter 1 contains targets only.");
-        Check(sim.World.Encounters[1].Enemy is { EnemyId: 1, Difficulty: EnemyDifficulty.Easy, IsDestroyed: false },
-            "Encounter 2 needs one Easy enemy.");
-        var encounter = sim.World.Encounters[2];
-        Check(encounter.Enemy is { EnemyId: 2, Difficulty: EnemyDifficulty.Medium, IsDestroyed: false },
-            "Encounter 3 needs one Medium enemy.");
-        Check(sim.World.Encounters[3].Enemy is { EnemyId: 3, Difficulty: EnemyDifficulty.Hard, IsDestroyed: false },
-            "Encounter 4 needs one Hard enemy.");
+        Check(sim.World.Encounters.All(encounter => encounter.Targets.Count == 0 && !encounter.IsVisited),
+            "The campaign must not expose a target range or visited content.");
+        var encounter = sim.World.Encounters.Single(candidate => candidate.Enemy?.Difficulty == EnemyDifficulty.Medium);
+        Check(sim.World.Encounters.Count(candidate => candidate.Enemy?.Difficulty == EnemyDifficulty.Easy) == 2 &&
+              encounter.Enemy is { EnemyId: 2, IsDestroyed: false } &&
+              sim.World.Encounters.Count(candidate => candidate.Enemy?.Difficulty == EnemyDifficulty.Hard) == 1,
+            "The hidden sector needs two Easy, one Medium and one Hard opponent.");
         Check(encounter.EnemyAi?.CurrentState == EnemyAiState.Acquire, "Enemy must start in ACQUIRE.");
         Check(encounter.Enemy!.Ship.MassKg is >= 7_000f and <= 15_000f &&
               encounter.Enemy.Ship.Hull.MaximumHull is >= 20f and <= 35f &&
@@ -1692,24 +1792,27 @@ var tests = new (string Name, Action Run)[]
     ("Board computer classes define execution quality while encounters retain Kestrel", () =>
     {
         var sim = new Simulation();
-        var easy = sim.World.Encounters[1].EnemyAi!;
-        var medium = sim.World.Encounters[2].EnemyAi!;
-        var hard = sim.World.Encounters[3].EnemyAi!;
+        var easyEnemy = sim.World.Encounters.SelectMany(encounter => encounter.Enemies)
+            .First(enemy => enemy.Difficulty == EnemyDifficulty.Easy);
+        var mediumEnemy = sim.World.Encounters.SelectMany(encounter => encounter.Enemies)
+            .Single(enemy => enemy.Difficulty == EnemyDifficulty.Medium);
+        var hardEnemy = sim.World.Encounters.SelectMany(encounter => encounter.Enemies)
+            .Single(enemy => enemy.Difficulty == EnemyDifficulty.Hard);
+        var easy = sim.World.Encounters.Single(encounter => encounter.Enemies.Contains(easyEnemy)).GetEnemyAi(easyEnemy.EnemyId)!;
+        var medium = sim.World.Encounters.Single(encounter => encounter.Enemies.Contains(mediumEnemy)).GetEnemyAi(mediumEnemy.EnemyId)!;
+        var hard = sim.World.Encounters.Single(encounter => encounter.Enemies.Contains(hardEnemy)).GetEnemyAi(hardEnemy.EnemyId)!;
         Check(easy.Model == EnemyAiModel.Kestrel && medium.Model == EnemyAiModel.Kestrel && hard.Model == EnemyAiModel.Kestrel,
             "All encounter classes must run the same Kestrel tactical model.");
-        Check(sim.World.Encounters[1].Enemy!.BoardComputer.Class == BoardComputerClass.Standard &&
-              sim.World.Encounters[2].Enemy!.BoardComputer.Class == BoardComputerClass.Tactical &&
-              sim.World.Encounters[3].Enemy!.BoardComputer.Class == BoardComputerClass.Military,
+        Check(easyEnemy.BoardComputer.Class == BoardComputerClass.Standard &&
+              mediumEnemy.BoardComputer.Class == BoardComputerClass.Tactical &&
+              hardEnemy.BoardComputer.Class == BoardComputerClass.Military,
             "Interceptor, Corvette and Frigate must select Standard, Tactical and Military boards respectively.");
         Check(medium.FireAimToleranceRadians < easy.FireAimToleranceRadians &&
               medium.FireAimToleranceRadians < hard.FireAimToleranceRadians,
             "The Tactical Corvette board must retain its precision advantage over the default Standard and Military boards.");
-        Check(sim.World.Encounters[1].Enemy!.ShipClass == EnemyShipClass.Interceptor,
-            "Encounter 2 must contain the easy Interceptor.");
-        Check(sim.World.Encounters[2].Enemy!.ShipClass == EnemyShipClass.Corvette,
-            "Encounter 3 must contain the medium Corvette.");
-        Check(sim.World.Encounters[3].Enemy!.ShipClass == EnemyShipClass.Frigate,
-            "Encounter 4 must contain the hard Frigate.");
+        Check(easyEnemy.ShipClass == EnemyShipClass.Interceptor && mediumEnemy.ShipClass == EnemyShipClass.Corvette &&
+              hardEnemy.ShipClass == EnemyShipClass.Frigate,
+            "Easy, medium and hard points must contain Interceptor, Corvette and Frigate classes.");
     }),
     ("Invalid AI settings are rejected", () =>
     {
@@ -1740,7 +1843,7 @@ static Simulation New(ShipInitialState initial = default) =>
 static Simulation NewWeapons(ShipInitialState initial = default) =>
     new(new SimulationSettings { TargetCount = 0, Power = WeaponsOnlyPower() }, initial, spawnEnemy: false);
 static Simulation WithTargets(params Vector3[] targets) =>
-    new(new SimulationSettings { TargetCount = targets.Length, Power = WeaponsOnlyPower() }, initialTargets: targets, spawnEnemy: false);
+    new(new SimulationSettings { TargetCount = targets.Length, Power = WeaponsOnlyPower() }, initialTargets: targets, spawnEnemy: false, shootingRangeMode: true);
 static Simulation CombatSimulation(ShipInitialState player = default, ShipInitialState? enemy = null,
     ShieldSettings? shield = null, PowerSettings? power = null, HullSettings? hull = null) =>
     new(new SimulationSettings
@@ -1781,9 +1884,25 @@ static BoardComputerSettings PerfectBoardComputers() => new()
 static void JumpToCombat(Simulation sim)
 {
     Step(sim, 600);
-    EnterEncounter(sim, 3);
+    int combatEncounterId = sim.World.Encounters.Single(encounter =>
+        encounter.Enemies.SingleOrDefault()?.Difficulty == EnemyDifficulty.Medium).Id;
+    EnterEncounter(sim, combatEncounterId);
 }
 static void EnterEncounter(Simulation sim, int encounterId, Vector3? entryPosition = null)
+{
+    // Existing focused tests refer to the former fixed encounter roles. Resolve those roles against
+    // the new seed-randomised campaign sector while allowing all actual point IDs as well.
+    encounterId = encounterId switch
+    {
+        2 => sim.World.Encounters.First(encounter => encounter.Enemies.SingleOrDefault()?.Difficulty == EnemyDifficulty.Easy).Id,
+        3 => sim.World.Encounters.Single(encounter => encounter.Enemies.SingleOrDefault()?.Difficulty == EnemyDifficulty.Medium).Id,
+        4 => sim.World.Encounters.Single(encounter => encounter.Enemies.SingleOrDefault()?.Difficulty == EnemyDifficulty.Hard).Id,
+        5 => sim.World.Encounters.Single(encounter => encounter.Shop is not null).Id,
+        _ => encounterId
+    };
+    EnterEncounterExact(sim, encounterId, entryPosition);
+}
+static void EnterEncounterExact(Simulation sim, int encounterId, Vector3? entryPosition = null)
 {
     sim.Step(default, new NavigationCommand(EnterHyperspace: true));
     sim.Step(default, new NavigationCommand(encounterId));

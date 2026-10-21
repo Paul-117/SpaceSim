@@ -25,6 +25,9 @@ public partial class BridgeUi : Control
     public WorldState World { get; set; } = null!;
     public ShipCommand Command { get; set; }
     public bool IsBridgeActive { get; set; }
+    // Contacts are optional tactical detail. Start compact and let T reveal
+    // the complete panel when it is needed.
+    public bool ContactsVisible { get; private set; }
     public bool AutopilotActive { get; set; }
     public string AutopilotTargetName { get; set; } = "-";
     public event Action? WarpMapRequested;
@@ -32,18 +35,20 @@ public partial class BridgeUi : Control
     private readonly Dictionary<string, Label> _labels = new();
     private readonly Dictionary<string, ColorRect[]> _bars = new();
     private readonly Dictionary<string, Sprite2D> _assets = new();
+    private readonly List<CanvasItem> _contactItems = [];
     private readonly List<BridgeNotification> _notifications = [];
     private readonly List<NotificationRow> _notificationRows = [];
     private Font _font = ThemeDB.FallbackFont;
     private TextureRect _referenceOverlay = null!;
     private Button _warpButton = null!;
+    private LayoutItem? _warpLayoutItem;
     private ColorRect[] _warpSegments = [];
     private ColorRect[] _energySegments = [];
     private ColorRect[] _thrustSegments = [];
     private ColorRect[] _contactHullSegments = [];
     private ColorRect[] _shipHullSegments = [];
-    private Label _encounter = null!;
-    private Label _version = null!;
+    private Label? _encounter;
+    private Label? _version;
     private Label _warpState = null!;
     private Label _warpPercent = null!;
     private Label _contactName = null!;
@@ -58,7 +63,7 @@ public partial class BridgeUi : Control
     private Label _sensoriumState = null!;
     private Label _voltariumState = null!;
     private Label _shieldsState = null!;
-    private Label _systemsHull = null!;
+    private Label? _systemsHull;
     private Label _energyValue = null!;
     private Label _starboardState = null!;
     private Label _portState = null!;
@@ -67,9 +72,14 @@ public partial class BridgeUi : Control
     private Label _velocity = null!;
     private Label _angularVelocity = null!;
     private Label _thrust = null!;
-    private Label _boardComputerStatus = null!;
-    private Label _boardComputerCommand = null!;
-    private Sprite2D _boardComputerLed = null!;
+    private Label? _boardComputerStatus;
+    private Label? _boardComputerCommand;
+    private Sprite2D? _boardComputerLed;
+    private Label? _overviewFuelCurrent;
+    private Label? _overviewFuelCapacity;
+    private Label? _overviewHullPercent;
+    private Label? _overviewCredits;
+    private ColorRect[] _overviewHullSegments = [];
 
     public override void _Ready()
     {
@@ -95,6 +105,7 @@ public partial class BridgeUi : Control
         UpdateEnergy();
         UpdateFlight();
         UpdateBoardComputer();
+        UpdateShipOverview();
         UpdateNotifications();
     }
 
@@ -124,21 +135,42 @@ public partial class BridgeUi : Control
             switch (item.Type)
             {
                 case "asset" when item.Id != "chassis":
-                    _assets[item.Id] = AddFullAsset(root, item);
+                    Sprite2D asset = AddFullAsset(root, item);
+                    _assets[item.Id] = asset;
+                    if (item.Id == "warp") _warpLayoutItem = item;
+                    TrackContactItem(item, asset);
                     break;
                 case "sprite":
                     AddSpriteAsset(root, item);
                     break;
                 case "text":
-                    _labels[item.Id] = AddText(root, item);
+                    Label label = AddText(root, item);
+                    _labels[item.Id] = label;
+                    TrackContactItem(item, label);
                     break;
                 case "bar":
-                    _bars[item.Id] = AddSegments(root, item);
+                    ColorRect[] bar = AddSegments(root, item);
+                    _bars[item.Id] = bar;
+                    foreach (ColorRect segment in bar) TrackContactItem(item, segment);
                     break;
             }
         }
 
-        BuildNotificationRows(root);
+        BuildNotificationRows(root, items);
+    }
+
+    /// <summary>Shows or hides the Contacts frame together with every layout item bound to it.</summary>
+    public void ToggleContacts()
+    {
+        ContactsVisible = !ContactsVisible;
+        foreach (CanvasItem item in _contactItems) item.Visible = ContactsVisible;
+    }
+
+    private void TrackContactItem(LayoutItem item, CanvasItem node)
+    {
+        if (item.Id != "contacts" && item.ParentId != "contacts") return;
+        _contactItems.Add(node);
+        node.Visible = ContactsVisible;
     }
 
     /// <summary>
@@ -162,38 +194,49 @@ public partial class BridgeUi : Control
         UpdateNotifications();
     }
 
-    private void BuildNotificationRows(Control parent)
+    private void BuildNotificationRows(Control parent, IReadOnlyList<LayoutItem> items)
     {
-        // The supplied layout uses a 322 × 75 row every 44–45 pixels, giving four
-        // readable entries inside the new Notifications frame.
-        float[] rowOffsets = [793f, 836f, 880f, 925f];
+        // Preview rows 21?24 define the positions of the live rows. The notification
+        // panel can therefore be moved in the Bridge layout without code changes.
+        LayoutItem[] slots = items
+            .Where(item => item.ParentId == NotificationPanelId && item.Type == "asset" &&
+                           item.File is "21.png" or "22.png" or "23.png" or "24.png")
+            .OrderBy(item => item.Y)
+            .ToArray();
+        if (slots.Length < MaximumNotifications) return;
+
         for (int index = 0; index < MaximumNotifications; index++)
         {
+            LayoutItem slot = slots[index];
             var root = new Control
             {
                 Name = $"NotificationRow{index + 1}",
-                Position = new Vector2(1183, rowOffsets[index]),
-                Size = new Vector2(322, 75),
+                Position = new Vector2(slot.X, slot.Y),
+                Size = new Vector2(slot.Width, slot.Height),
                 MouseFilter = MouseFilterEnum.Ignore,
-                Visible = false
+                Visible = false,
+                ZIndex = 100,
+                ZAsRelative = false
             };
             parent.AddChild(root);
 
-            Sprite2D background = AddNotificationSprite(root, "row", "24.png", Vector2.Zero, new Vector2(322, 75));
-            Sprite2D icon = AddNotificationSprite(root, "station", "Icon Brücke.png", new Vector2(18, 18), new Vector2(40, 35));
-            Sprite2D indicator = AddNotificationSprite(root, "severity", "28.png", new Vector2(247, 19), new Vector2(64, 24));
+            float scaleX = root.Size.X / 322f;
+            float scaleY = root.Size.Y / 75f;
+            Sprite2D background = AddNotificationSprite(root, "row", "24.png", Vector2.Zero, root.Size);
+            Sprite2D icon = AddNotificationSprite(root, "station", "Icon_Bridge.png", new Vector2(18 * scaleX, 18 * scaleY), new Vector2(40 * scaleX, 35 * scaleY));
+            Sprite2D indicator = AddNotificationSprite(root, "severity", "28.png", new Vector2(247 * scaleX, 19 * scaleY), new Vector2(64 * scaleX, 24 * scaleY));
             var text = new Label
             {
                 Name = "Message",
-                Position = new Vector2(59, 20),
-                Size = new Vector2(182, 30),
+                Position = new Vector2(59 * scaleX, 20 * scaleY),
+                Size = new Vector2(182 * scaleX, 30 * scaleY),
                 MouseFilter = MouseFilterEnum.Ignore,
                 VerticalAlignment = VerticalAlignment.Center,
                 AutowrapMode = TextServer.AutowrapMode.Off,
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
             };
             text.AddThemeFontOverride("font", _font);
-            text.AddThemeFontSizeOverride("font_size", 17);
+            text.AddThemeFontSizeOverride("font_size", Mathf.RoundToInt(17 * scaleY));
             root.AddChild(text);
             _notificationRows.Add(new NotificationRow(root, background, icon, indicator, text));
         }
@@ -246,8 +289,8 @@ public partial class BridgeUi : Control
 
     private void BindDynamicLabels()
     {
-        _encounter = Label("encounter");
-        _version = Label("version");
+        _encounter = OptionalLabel("encounter");
+        _version = OptionalLabel("version");
         _warpState = Label("warp-state");
         _warpPercent = Label("warp-percent");
         _contactName = Label("contact-name-value");
@@ -262,7 +305,7 @@ public partial class BridgeUi : Control
         _sensoriumState = Label("systems-sensorium-value");
         _voltariumState = Label("systems-voltarium-value");
         _shieldsState = Label("systems-shields-value");
-        _systemsHull = Label("systems-hull-value");
+        _systemsHull = OptionalLabel("systems-hull-value");
         _energyValue = Label("energy-value");
         _starboardState = Label("energy-thruster-value");
         _portState = Label("port-thruster-state");
@@ -271,23 +314,32 @@ public partial class BridgeUi : Control
         _velocity = Label("flight-velocity-value");
         _angularVelocity = Label("flight-angular-value");
         _thrust = Label("flight-thrust-value");
-        _boardComputerStatus = Label("board-computer-status");
-        _boardComputerCommand = Label("board-computer-command");
-        _boardComputerLed = _assets["board-computer-led"];
+        _boardComputerStatus = OptionalLabel("board-computer-status");
+        _boardComputerCommand = OptionalLabel("board-computer-command");
+        _boardComputerLed = _assets.GetValueOrDefault("board-computer-led");
+        _overviewFuelCurrent = OptionalLabel("ship-overview-fuel-current");
+        _overviewFuelCapacity = OptionalLabel("ship-overview-fuel-capacity");
+        _overviewHullPercent = OptionalLabel("ship-overview-hull-percent");
+        _overviewCredits = OptionalLabel("ship-overview-credits-value");
+        _overviewHullSegments = OptionalBar("ship-overview-hull-bar");
         _warpSegments = Bar("warp-bar");
         _energySegments = Bar("energy-bar");
-        _thrustSegments = Bar("thrust-bar");
-        _shipHullSegments = Bar("ship-hull-bar");
-        _contactHullSegments = Bar("contact-hull-bar");
+        _thrustSegments = OptionalBar("thrust-bar");
+        _shipHullSegments = OptionalBar("ship-hull-bar");
+        _contactHullSegments = OptionalBar("contact-hull-bar");
     }
 
     private void CreateWarpButton()
     {
+        // The Bridge layout is editable. Keep the invisible input target bound to the
+        // actual Warp frame instead of a position from an earlier HUD revision.
+        Vector2 position = _warpLayoutItem is null ? new Vector2(600, 30) : new Vector2(_warpLayoutItem.X, _warpLayoutItem.Y);
+        Vector2 size = _warpLayoutItem is null ? new Vector2(90, 90) : new Vector2(_warpLayoutItem.Width, _warpLayoutItem.Height);
         _warpButton = new Button
         {
             Name = "WarpIconButton",
-            Position = new Vector2(600, 30),
-            Size = new Vector2(90, 90),
+            Position = position,
+            Size = size,
             Flat = true,
             TooltipText = "Warp Drive",
             MouseDefaultCursorShape = CursorShape.PointingHand,
@@ -314,6 +366,8 @@ public partial class BridgeUi : Control
                 Position = new Vector2(item.X + index * (segmentWidth + gap), item.Y),
                 Size = new Vector2(segmentWidth, segmentHeight),
                 Color = new Color(item.Color ?? "ffffff"),
+                ZIndex = 50,
+                ZAsRelative = false,
                 MouseFilter = MouseFilterEnum.Ignore
             };
             parent.AddChild(segments[index]);
@@ -324,8 +378,18 @@ public partial class BridgeUi : Control
     private static void SetSegments(IEnumerable<ColorRect> segments, float fraction)
     {
         ColorRect[] array = segments.ToArray();
-        int active = Mathf.RoundToInt(Mathf.Clamp(fraction, 0f, 1f) * array.Length);
+        // The numeric HP display rounds to whole percent.  Treat that same near-full
+        // range as visually full so a displayed 100 % never leaves the final segment dark.
+        float clamped = Mathf.Clamp(fraction, 0f, 1f);
+        int active = clamped >= .995f ? array.Length : Mathf.RoundToInt(clamped * array.Length);
         for (int index = 0; index < array.Length; index++) array[index].Visible = index < active;
+    }
+
+    private void SetContactSegments(float fraction)
+    {
+        int active = Mathf.RoundToInt(Mathf.Clamp(fraction, 0f, 1f) * _contactHullSegments.Length);
+        for (int index = 0; index < _contactHullSegments.Length; index++)
+            _contactHullSegments[index].Visible = ContactsVisible && index < active;
     }
 
     private void UpdateContact()
@@ -334,7 +398,7 @@ public partial class BridgeUi : Control
         if (enemy is null)
         {
             SetContactValues("-", "-", "-", "-", "-", "-", "-", "-");
-            SetSegments(_contactHullSegments, 0f);
+            SetContactSegments(0f);
             return;
         }
 
@@ -347,7 +411,7 @@ public partial class BridgeUi : Control
             weaponReady ? "Ready" : "Charging", $"{enemy.Ship.Hull.CurrentHull:0}/{enemy.Ship.Hull.MaximumHull:0}");
         SetLabelColor(_contactShields, shieldsOnline ? Green : Red);
         SetLabelColor(_contactWeapons, weaponReady ? Green : Yellow);
-        SetSegments(_contactHullSegments, Ratio(enemy.Ship.Hull.CurrentHull, enemy.Ship.Hull.MaximumHull));
+        SetContactSegments(Ratio(enemy.Ship.Hull.CurrentHull, enemy.Ship.Hull.MaximumHull));
     }
 
     private void UpdateWarp()
@@ -387,7 +451,7 @@ public partial class BridgeUi : Control
         SetSystemStatus(_sensoriumState, World.Ship.Power.PropulsionAvailable,
             World.Ship.Power.MaximumPropulsionDraw, World.Ship.Systems.SensorsCondition);
         float hull = Ratio(World.Ship.Hull.CurrentHull, World.Ship.Hull.MaximumHull);
-        _systemsHull.Text = $"Hull Integrity: {hull * 100f:0}%";
+        if (_systemsHull is not null) _systemsHull.Text = $"Hull Integrity: {hull * 100f:0}%";
         SetSegments(_shipHullSegments, hull);
     }
 
@@ -411,12 +475,33 @@ public partial class BridgeUi : Control
         _angularVelocity.Text = $"{World.Ship.AngularVelocity.Y:+0.000;-0.000;0.000} rad/s";
         _thrust.Text = $"{thrust * 100:0}%";
         SetSegments(_thrustSegments, thrust);
-        _encounter.Text = $"/ {World.CurrentEncounter.Name}";
-        _version.Text = $"FlightLab / Version {ProjectSettings.GetSetting("application/config/version", "2.3.0").AsString()}";
+        if (_encounter is not null) _encounter.Text = $"/ {World.CurrentEncounter.Name}";
+        if (_version is not null) _version.Text = $"FlightLab / Version {ProjectSettings.GetSetting("application/config/version", "2.3.0").AsString()}";
+    }
+
+    private void UpdateShipOverview()
+    {
+        if (_overviewFuelCurrent is not null)
+            _overviewFuelCurrent.Text = $"{World.Ship.Reactor.Fuel:0}";
+        if (_overviewFuelCapacity is not null)
+            _overviewFuelCapacity.Text = $"/ {World.Ship.Reactor.FuelCapacity:0}";
+        if (_overviewHullPercent is not null)
+        {
+            float hullFraction = Ratio(World.Ship.Hull.CurrentHull, World.Ship.Hull.MaximumHull);
+            _overviewHullPercent.Text = $"{hullFraction * 100f:0}%";
+            SetSegments(_overviewHullSegments, hullFraction);
+        }
+        if (_overviewCredits is not null)
+            _overviewCredits.Text = World.Credits.ToString("N0");
     }
 
     private void UpdateBoardComputer()
     {
+        // The current layout may deliberately omit the Board Computer card.
+        // Its simulation data remains available, but the bridge must not fail
+        // merely because a layout revision does not render it.
+        if (_boardComputerStatus is null || _boardComputerCommand is null || _boardComputerLed is null) return;
+
         // The Board Computer has no independent power or damage state yet.
         // Keep this status resolver here so a future BoardComputer subsystem can
         // provide those values without changing the Bridge layout or label API.
@@ -506,7 +591,9 @@ public partial class BridgeUi : Control
             Size = new Vector2(item.Width, item.Height),
             Text = item.Text ?? string.Empty,
             MouseFilter = MouseFilterEnum.Ignore,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            ZIndex = 40,
+            ZAsRelative = false
         };
         label.AddThemeFontOverride("font", _font);
         label.AddThemeFontSizeOverride("font_size", item.FontSize);
@@ -524,6 +611,8 @@ public partial class BridgeUi : Control
             Texture = texture,
             Position = new Vector2(item.X, item.Y),
             Centered = false,
+            ZIndex = 10,
+            ZAsRelative = false,
             Scale = new Vector2(item.Width / (float)texture.GetWidth(), item.Height / (float)texture.GetHeight())
         };
         parent.AddChild(asset);
@@ -541,6 +630,8 @@ public partial class BridgeUi : Control
             Centered = false,
             RegionEnabled = true,
             RegionRect = new Rect2(item.Crop.X, item.Crop.Y, item.Crop.Width, item.Crop.Height),
+            ZIndex = 20,
+            ZAsRelative = false,
             Scale = new Vector2(item.Width / item.Crop.Width, item.Height / item.Crop.Height)
         };
         parent.AddChild(sprite);
@@ -549,6 +640,7 @@ public partial class BridgeUi : Control
     private Label Label(string id) => _labels[id];
     private Label? OptionalLabel(string id) => _labels.GetValueOrDefault(id);
     private ColorRect[] Bar(string id) => _bars[id];
+    private ColorRect[] OptionalBar(string id) => _bars.GetValueOrDefault(id, []);
     private static float Ratio(float value, float maximum) => maximum <= 0f ? 0f : Mathf.Clamp(value / maximum, 0f, 1f);
     private static Texture2D Load(string name) => GD.Load<Texture2D>($"res://Assets/Bridge/{name}");
 

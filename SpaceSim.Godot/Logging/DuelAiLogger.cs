@@ -188,6 +188,8 @@ internal sealed class DuelAiLogger : IDisposable
             hullBefore = hit.HullBefore, hullAfter = hit.HullAfter, position = Vector(hit.Position)
         },
         EnemyDestroyed destroyed => new { type = nameof(EnemyDestroyed), enemyId = destroyed.EnemyId, position = Vector(destroyed.Position) },
+        LootDropped dropped => new { type = nameof(LootDropped), dropId = dropped.DropId, lootType = dropped.Type.ToString(), value = dropped.Value, position = Vector(dropped.Position) },
+        LootCollected collected => new { type = nameof(LootCollected), dropId = collected.DropId, lootType = collected.Type.ToString(), value = collected.Value, position = Vector(collected.Position) },
         PlayerDestroyed destroyed => new { type = nameof(PlayerDestroyed), enemyId = destroyed.EnemyId, position = Vector(destroyed.Position) },
         ShipCollision collision => new { type = nameof(ShipCollision), enemyId = collision.EnemyId, position = Vector(collision.Position) },
         EnemyExplosion explosion => new { type = nameof(EnemyExplosion), enemyId = explosion.EnemyId, position = Vector(explosion.Position), distanceToPlayer = explosion.DistanceToPlayer },

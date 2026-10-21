@@ -73,6 +73,9 @@ internal static class WarpDriveSystem
         world.Ship.AngularVelocity = Vector3.Zero;
         world.Ship.Systems.Repair();
         ShieldSystem.RestoreFull(world.Ship.Shield);
+        // A point becomes known only once the ship has actually completed its entry. Merely selecting it
+        // on the star map or cancelling entry planning must not reveal it.
+        world.CurrentEncounter.MarkVisited();
         world.HyperspaceOriginEncounterId = null;
         world.HyperspacePhase = HyperspacePhase.RealSpace;
     }

@@ -1,6 +1,7 @@
 using SpaceSim.Core.Targets;
 using SpaceSim.Core.Combat;
 using SpaceSim.Core.AI;
+using SpaceSim.Core.Loot;
 using System.Numerics;
 
 namespace SpaceSim.Core.Navigation;
@@ -10,10 +11,20 @@ public sealed class EncounterState
 {
     public int Id { get; }
     public string Name { get; }
+    /// <summary>Stable neutral designation used by the hyperspace map. It does not disclose local contents.</summary>
+    public string JumpPointDesignation => $"JP-{Id:00}";
+    /// <summary>Becomes true only after the player has completed a real-space entry at this point.</summary>
+    public bool IsVisited { get; private set; }
+    /// <summary>Local simulation ticks elapsed while the player was physically present in this encounter.</summary>
+    public long SimulationTick { get; private set; }
+    public double TimeSeconds => (double)SimulationTick / SpaceSim.Core.Simulation.SimulationSettings.TickRate;
     public int InitialTargetCount { get; }
     public int HitCount => InitialTargetCount - Targets.Count;
     internal List<TargetState> MutableTargets { get; } = new();
     public IReadOnlyList<TargetState> Targets { get; }
+    /// <summary>Salvage that remains in this local encounter until the player collects it.</summary>
+    internal List<LootDropState> MutableLootDrops { get; } = new();
+    public IReadOnlyList<LootDropState> LootDrops { get; }
     private readonly List<EnemyShipState> _enemies = new();
     private readonly Dictionary<int, EnemyAiController> _enemyAis = new();
     // Sensorium confirmations persist for this encounter across hyperspace transitions.
@@ -30,13 +41,14 @@ public sealed class EncounterState
     /// <summary>Known station position displayed while the player chooses a hyperspace entry point.</summary>
     public Vector3? LastKnownShopPosition { get; private set; }
 
-    internal EncounterState(int id, string name, int initialTargetCount, Vector3? shopPosition = null)
+    internal EncounterState(int id, string name, int initialTargetCount, Vector3? shopPosition = null, int shopVisualVariant = 0)
     {
         Id = id;
         Name = name;
         InitialTargetCount = initialTargetCount;
-        Shop = shopPosition is { } position ? new ShopState(position) : null;
+        Shop = shopPosition is { } position ? new ShopState(position, visualVariant: shopVisualVariant) : null;
         Targets = MutableTargets.AsReadOnly();
+        LootDrops = MutableLootDrops.AsReadOnly();
         Enemies = _enemies.AsReadOnly();
     }
 
@@ -45,6 +57,9 @@ public sealed class EncounterState
         _enemies.Add(enemy);
         _enemyAis.Add(enemy.EnemyId, ai);
     }
+
+    internal void MarkVisited() => IsVisited = true;
+    internal void AdvanceSimulationTime() => SimulationTick++;
 
     public EnemyAiController? GetEnemyAi(int enemyId) =>
         _enemyAis.TryGetValue(enemyId, out var ai) ? ai : null;

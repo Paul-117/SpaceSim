@@ -1,15 +1,34 @@
 using Godot;
 using SpaceSim.Core.Simulation;
+using SpaceSim.Core.Loot;
 using NVector3 = System.Numerics.Vector3;
 
 namespace SpaceSim.GodotClient.Rendering;
 
 public partial class ArenaView : Node2D
 {
+    private static readonly string[] HighResolutionShopSpritePaths =
+    [
+        "res://Assets/Sprites/Shop/Processed/0f5ebfd4-298e-4e7e-a2f9-179d9a35af06.png",
+        "res://Assets/Sprites/Shop/Processed/fc91aaf0-1f7f-4c8b-8b43-5a4c29f4337c.png",
+        "res://Assets/Sprites/Shop/Processed/87e1e8ed-ee62-498a-b5cc-7997c8734658.png",
+        "res://Assets/Sprites/Shop/Processed/ede4b3b9-f088-4ea8-b124-ce75fef95d48.png",
+        "res://Assets/Sprites/Shop/Processed/e43e92c7-fcc8-4d8f-af53-887e6771b153.png"
+    ];
+    private static readonly IReadOnlyDictionary<LootDropType, string> LootSpritePaths =
+        new Dictionary<LootDropType, string>
+        {
+            [LootDropType.Credits] = "res://Assets/Sprites/Drops/da6046b7-8b39-47b9-9af5-0f62251b1403.png",
+            [LootDropType.Fuel] = "res://Assets/Sprites/Drops/ab3a10fe-9b91-4c73-bce6-f811736a7653.png",
+            [LootDropType.RepairKit] = "res://Assets/Sprites/Drops/7ec37d1b-19d5-481c-9eb9-53bc571ead2b.png"
+        };
+    private const float LootWorldSizeMeters = 30f;
     private sealed record Beam(Vector2 Origin, Vector2 FadeStart, Vector2 VisualEnd, WeaponOwner Owner) { public float Age; }
     private sealed record Impact(Vector2 Position) { public float Age; }
     private readonly List<Beam> _beams = new();
     private readonly List<Impact> _impacts = new();
+    private Texture2D? _shopSprite;
+    private readonly Dictionary<LootDropType, Texture2D> _lootSprites = new();
     public WorldState World { get; set; } = null!;
     public Vector2 ShipPosition { get; set; }
     public Vector2 ShipForward { get; set; } = Vector2.Up;
@@ -71,7 +90,11 @@ public partial class ArenaView : Node2D
     {
         if (World is null) return;
         if (!HidePlayerGuidance) DrawAimAndDrift();
-        if (World.IsPlayerInRealSpace) DrawShop();
+        if (World.IsPlayerInRealSpace)
+        {
+            DrawShop();
+            DrawLoot();
+        }
         DrawEnemy();
         if (!HidePlayerGuidance && !IsFreeCamera) DrawEnemyIndicator();
         foreach (var target in World.Targets)
@@ -147,14 +170,45 @@ public partial class ArenaView : Node2D
         var shop = World.CurrentEncounter.Shop;
         if (shop is null) return;
         Vector2 center = ViewSettings.Project(shop.Position);
-        Vector2 halfSize = new(shop.WidthMeters * ViewSettings.PixelsPerMeter / 2f,
-            shop.DepthMeters * ViewSettings.PixelsPerMeter / 2f);
-        var footprint = new Rect2(center - halfSize, halfSize * 2f);
-        Color outline = new("67d4ff");
-        DrawRect(footprint, ViewSettings.Alpha(outline, .055f), true);
-        DrawRect(footprint, ViewSettings.Alpha(outline, .9f), false, ScreenPixelsToWorld(2f), true);
-        DrawString(ThemeDB.FallbackFont, center + new Vector2(ScreenPixelsToWorld(-19), ScreenPixelsToWorld(5)), "SHOP",
-            fontSize: ScreenFontSize(15), modulate: outline);
+        _shopSprite ??= GD.Load<Texture2D>(HighResolutionShopSpritePaths[shop.VisualVariant]);
+        if (_shopSprite is null) return;
+
+        // The sprite is scaled exactly to the authoritative one-kilometre
+        // station footprint. Rendering is cosmetic; collision stays in Core.
+        Vector2 stationSize = new(shop.WidthMeters * ViewSettings.PixelsPerMeter,
+            shop.DepthMeters * ViewSettings.PixelsPerMeter);
+        DrawTextureRect(_shopSprite, new Rect2(center - stationSize / 2f, stationSize), false);
+
+        DrawString(ThemeDB.FallbackFont, center + new Vector2(ScreenPixelsToWorld(-52), -stationSize.Y / 2f - ScreenPixelsToWorld(18)), "STATION MARKET",
+            fontSize: ScreenFontSize(15), modulate: new Color("67d4ff"));
+    }
+
+    /// <summary>Renders each authoritative drop at 30 by 30 metres in world space.</summary>
+    private void DrawLoot()
+    {
+        foreach (LootDropState drop in World.CurrentEncounter.LootDrops)
+        {
+            if (!_lootSprites.TryGetValue(drop.Type, out Texture2D? sprite))
+            {
+                sprite = GD.Load<Texture2D>(LootSpritePaths[drop.Type]);
+                if (sprite is null) continue;
+                _lootSprites[drop.Type] = sprite;
+            }
+
+            Vector2 center = ViewSettings.Project(drop.Position);
+            // Salvage is a tactical icon: keep it readable at long camera ranges.
+            float side = LootWorldSizeMeters * ViewSettings.PixelsPerMeter * StaticVisualScale();
+            DrawTextureRect(sprite, new Rect2(center - Vector2.One * side / 2f, Vector2.One * side), false);
+            string label = drop.Type switch
+            {
+                LootDropType.Credits => $"CREDITS +{drop.Value}",
+                LootDropType.Fuel => $"FUEL +{drop.Value}",
+                LootDropType.RepairKit => "REPAIR KIT",
+                _ => string.Empty
+            };
+            DrawString(ThemeDB.FallbackFont, center + new Vector2(side / 2f + 4f, 4f), label,
+                fontSize: ScreenFontSize(11), modulate: ViewSettings.Text);
+        }
     }
 
     private void DrawFadingBeamTail(Vector2 from, Vector2 to, Color color, float alpha)
@@ -184,7 +238,7 @@ public partial class ArenaView : Node2D
     {
         enemyId = 0;
         if (World is null) return false;
-        float radius = 28f / MathF.Max(0.001f, CameraZoom);
+        float radius = 28f * StaticVisualScale();
         var enemy = World.VisibleEnemies
             .Select(candidate => new { Enemy = candidate, DistanceSquared = (ViewSettings.Project(candidate.Ship.Position) - worldPosition).LengthSquared() })
             .Where(candidate => candidate.DistanceSquared <= radius * radius)
@@ -206,6 +260,7 @@ public partial class ArenaView : Node2D
         Vector2 center = ViewSettings.Project(enemy.Ship.Position);
         Vector2 forward = new(enemy.Ship.Forward.X, enemy.Ship.Forward.Z);
         Vector2 right = new(-forward.Y, forward.X);
+        float visualScale = StaticVisualScale();
         Color enemyColor = new("ff6577");
         // Configured enemy classes have their own ship-attached sprites and effects. The simple
         // tactical hull remains the fallback for classes without visual assets.
@@ -213,27 +268,28 @@ public partial class ArenaView : Node2D
         {
             Vector2[] hull =
             {
-                center + forward * 23,
-                center - forward * 14 + right * 14,
-                center - forward * 8,
-                center - forward * 14 - right * 14,
-                center + forward * 23
+                center + forward * (23 * visualScale),
+                center - forward * (14 * visualScale) + right * (14 * visualScale),
+                center - forward * (8 * visualScale),
+                center - forward * (14 * visualScale) - right * (14 * visualScale),
+                center + forward * (23 * visualScale)
             };
             DrawColoredPolygon(hull[..^1], new Color("3c1722"));
-            DrawPolyline(hull, enemyColor, 1.8f, true);
-            DrawLine(center, center + forward * 18, enemyColor, 2, true);
+            DrawPolyline(hull, enemyColor, 1.8f * visualScale, true);
+            DrawLine(center, center + forward * (18 * visualScale), enemyColor, 2 * visualScale, true);
         }
         if (SelectedEnemyId == enemy.EnemyId)
-            DrawArc(center, 30, 0, MathF.Tau, 32, ViewSettings.Alpha(ViewSettings.Cyan, .8f), 1.5f, true);
-        Vector2 nameSize = ThemeDB.FallbackFont.GetStringSize(enemy.Name, fontSize: 12);
-        DrawString(ThemeDB.FallbackFont, center + new Vector2(-nameSize.X / 2f, -30), enemy.Name,
-            fontSize: 12, modulate: enemyColor);
+            DrawArc(center, 30 * visualScale, 0, MathF.Tau, 32, ViewSettings.Alpha(ViewSettings.Cyan, .8f), 1.5f * visualScale, true);
+        int fontSize = ScreenFontSize(12);
+        Vector2 nameSize = ThemeDB.FallbackFont.GetStringSize(enemy.Name, fontSize: fontSize);
+        DrawString(ThemeDB.FallbackFont, center + new Vector2(-nameSize.X / 2f, -30 * visualScale), enemy.Name,
+            fontSize: fontSize, modulate: enemyColor);
         var ai = World.CurrentEncounter.GetEnemyAi(enemy.EnemyId);
         if (!EnemyShipView.HasVisual(enemy.ShipClass) && ai?.LastCommand.MainThrust == true)
-            DrawLine(center - forward * 15, center - forward * 32, new Color("ffb15c"), 4, true);
-        DrawString(ThemeDB.FallbackFont, center + right * 25 + new Vector2(4, 4),
+            DrawLine(center - forward * (15 * visualScale), center - forward * (32 * visualScale), new Color("ffb15c"), 4 * visualScale, true);
+        DrawString(ThemeDB.FallbackFont, center + right * (25 * visualScale) + new Vector2(4, 4) * visualScale,
             $"{enemy.ShipClass.ToString().ToUpperInvariant()}  {ai?.CurrentState.ToString().ToUpperInvariant()}  LANCE {enemy.Lance.ChargeFraction * 100:0}%",
-            fontSize: 12, modulate: enemyColor);
+            fontSize: fontSize, modulate: enemyColor);
     }
 
     private void DrawEnemyIndicator()
@@ -252,12 +308,13 @@ public partial class ArenaView : Node2D
         Vector2 tip = ShipPosition + delta * scale;
         Vector2 direction = delta.Normalized();
         Color color = new("ff6577");
-        DrawPolyline(new[] { tip - direction.Rotated(0.5f) * 14, tip,
-            tip - direction.Rotated(-0.5f) * 14 }, color, 2.5f, true);
+        float visualScale = StaticVisualScale();
+        DrawPolyline(new[] { tip - direction.Rotated(0.5f) * (14 * visualScale), tip,
+            tip - direction.Rotated(-0.5f) * (14 * visualScale) }, color, 2.5f * visualScale, true);
         float distance = NVector3.Distance(enemy.Ship.Position, World.Ship.Position);
-        Vector2 labelOffset = tip.X >= ShipPosition.X ? new Vector2(-145, 4) : new Vector2(12, 4);
+        Vector2 labelOffset = tip.X >= ShipPosition.X ? new Vector2(-145, 4) * visualScale : new Vector2(12, 4) * visualScale;
         DrawString(ThemeDB.FallbackFont, tip + labelOffset, $"ENEMY  {distance:0} m",
-            fontSize: 12, modulate: color);
+            fontSize: ScreenFontSize(12), modulate: color);
     }
 
     private void DrawAimAndDrift()
@@ -265,11 +322,12 @@ public partial class ArenaView : Node2D
         DrawBowOrientationLine();
         Vector2 velocity = ViewSettings.Project(World.Ship.Velocity);
         if (velocity.Length() < 0.5f) return;
+        float visualScale = StaticVisualScale();
         Vector2 direction = velocity.Normalized();
-        Vector2 tip = ShipPosition + direction * Mathf.Clamp(velocity.Length() * 1.5f, 45, 130);
-        DrawLine(ShipPosition + direction * 32, tip, ViewSettings.Alpha(ViewSettings.Cyan, 0.45f), 1, true);
-        DrawPolyline(new[] { tip - direction.Rotated(0.5f) * 8, tip, tip - direction.Rotated(-0.5f) * 8 },
-            ViewSettings.Cyan, 1, true);
+        Vector2 tip = ShipPosition + direction * (Mathf.Clamp(velocity.Length() * 1.5f, 45, 130) * visualScale);
+        DrawLine(ShipPosition + direction * (32 * visualScale), tip, ViewSettings.Alpha(ViewSettings.Cyan, 0.45f), visualScale, true);
+        DrawPolyline(new[] { tip - direction.Rotated(0.5f) * (8 * visualScale), tip, tip - direction.Rotated(-0.5f) * (8 * visualScale) },
+            ViewSettings.Cyan, visualScale, true);
     }
 
     /// <summary>Draws the bow axis through the current visible camera rectangle.</summary>
@@ -283,8 +341,9 @@ public partial class ArenaView : Node2D
         first = MathF.Max(0f, first);
         if (last <= first) return;
 
-        // Keep dash, gap and thickness stable in screen pixels at every zoom level.
-        float zoom = MathF.Max(0.001f, CameraZoom);
+        // Keep the guide at least as thick and readable as at normal zoom. It
+        // is deliberately allowed to grow while zooming in.
+        float zoom = MathF.Min(1f, MathF.Max(0.001f, CameraZoom));
         float dashLength = 11f / zoom;
         float gapLength = 8f / zoom;
         float lineWidth = 1f / zoom;
@@ -343,16 +402,21 @@ public partial class ArenaView : Node2D
         float scale = MathF.Min(half.X / MathF.Max(1, MathF.Abs(delta.X)), half.Y / MathF.Max(1, MathF.Abs(delta.Y)));
         Vector2 tip = ShipPosition + delta * scale;
         Vector2 direction = delta.Normalized();
-        DrawPolyline(new[] { tip - direction.Rotated(0.5f) * 12, tip, tip - direction.Rotated(-0.5f) * 12 },
-            ViewSettings.Amber, 2, true);
-        DrawString(ThemeDB.FallbackFont, tip + new Vector2(12, 4), $"T{nearest.Id:00}", fontSize: 12,
+        float visualScale = StaticVisualScale();
+        DrawPolyline(new[] { tip - direction.Rotated(0.5f) * (12 * visualScale), tip, tip - direction.Rotated(-0.5f) * (12 * visualScale) },
+            ViewSettings.Amber, 2 * visualScale, true);
+        DrawString(ThemeDB.FallbackFont, tip + new Vector2(12, 4) * visualScale, $"T{nearest.Id:00}", fontSize: ScreenFontSize(12),
             modulate: ViewSettings.Amber);
     }
 
     private Vector2 VisibleWorldHalfExtent(Vector2 screenMargin) =>
         (GetViewportRect().Size / 2f - screenMargin) / MathF.Max(0.001f, CameraZoom);
 
-    private float ScreenPixelsToWorld(float pixels) => pixels / MathF.Max(0.001f, CameraZoom);
+    /// <summary>World size needed to keep a static tactical visual at least normal screen size.
+    /// Zooming in intentionally enlarges it; only zoom-out receives compensation.</summary>
+    private float ScreenPixelsToWorld(float pixels) => pixels / MathF.Min(1f, MathF.Max(0.001f, CameraZoom));
+
+    private float StaticVisualScale() => ScreenPixelsToWorld(1f);
 
     private int ScreenFontSize(int pixels) => Math.Max(1, Mathf.RoundToInt(ScreenPixelsToWorld(pixels)));
 

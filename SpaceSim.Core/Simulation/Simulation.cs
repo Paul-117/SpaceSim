@@ -7,17 +7,22 @@ using SpaceSim.Core.Combat;
 using SpaceSim.Core.AI;
 using SpaceSim.Core.Power;
 using SpaceSim.Core.Generation;
+using SpaceSim.Core.Loot;
 
 namespace SpaceSim.Core.Simulation;
 
 /// <summary>Authoritative, engine-independent simulation, advanced exactly one fixed tick at a time.</summary>
 public sealed class Simulation
 {
+    /// <summary>The navigable campaign sector is deliberately opaque until points are visited.</summary>
+    public const int StarMapJumpPointCount = 10;
     public SimulationSettings Settings { get; }
     public WorldState World { get; }
     private readonly List<SimulationEvent> _events = new();
     private readonly Random _damageRandom;
     private readonly Random _navigationRandom;
+    private readonly Random _lootRandom;
+    private int _nextLootDropId = 1;
     /// <summary>Events for the last completed tick (or initial spawns). Read before the next Step.</summary>
     public IReadOnlyList<SimulationEvent> Events { get; }
 
@@ -33,22 +38,18 @@ public sealed class Simulation
         EnemyShipClass duelEnemyShipClass = EnemyShipClass.Corvette,
         float? duelPlayerMassKg = null, float? duelPlayerMaximumHull = null,
         GeneratedShipLoadout? duelEnemyLoadout = null, string? duelEnemyName = null,
-        EnemySensorDefinition? playerSensor = null)
+        EnemySensorDefinition? playerSensor = null,
+        bool shootingRangeMode = false)
     {
         Settings = settings ?? new SimulationSettings();
         Settings.Validate();
         _damageRandom = new Random(randomSeed + 20_021);
         _navigationRandom = new Random(randomSeed + 30_091);
+        _lootRandom = new Random(randomSeed + 40_177);
         Events = _events.AsReadOnly();
         ValidateInitial(initialShip);
-        var encounters = new[]
-        {
-            new EncounterState(1, "Encounter 1", Settings.TargetCount),
-            new EncounterState(2, "Encounter 2", Settings.EncounterTwoTargetCount),
-            new EncounterState(3, "Encounter 3", Settings.EncounterThreeTargetCount),
-            new EncounterState(4, "Encounter 4", Settings.EncounterFourTargetCount),
-            new EncounterState(5, "Station Market", 0, Vector3.Zero)
-        };
+        EncounterState[] encounters = CreateCampaignSector(randomSeed, out int[] hostileEncounterIndexes,
+            shootingRangeMode ? Settings.TargetCount : 0, includeShop: !shootingRangeMode);
         playerTuning?.Validate();
         enemyTuning?.Validate();
         World = new WorldState(CreateShip(initialShip, tuning: playerTuning,
@@ -65,10 +66,8 @@ public sealed class Simulation
         if (Settings.StartInHyperspace)
             World.HyperspacePhase = HyperspacePhase.SelectingDestination;
         var targets = new TargetSystem(Settings, randomSeed);
-        targets.Initialize(encounters[0], initialShip.Position, _events, initialTargets);
-        targets.Initialize(encounters[1], Vector3.Zero, _events);
-        targets.Initialize(encounters[2], Vector3.Zero, _events);
-        targets.Initialize(encounters[3], Vector3.Zero, _events);
+        if (shootingRangeMode)
+            targets.Initialize(encounters[0], initialShip.Position, _events, initialTargets);
         if (duelMode)
         {
             if (!spawnEnemy) throw new ArgumentException("A duel requires an opponent.", nameof(spawnEnemy));
@@ -85,15 +84,86 @@ public sealed class Simulation
         }
         if (spawnEnemy)
         {
-            AddEnemy(encounters[1], 1, CreatePatrolInitial(randomSeed + 10_007),
-                EnemyDifficulty.Easy, randomSeed + 10_007);
+            AddEnemy(encounters[hostileEncounterIndexes[0]], 1, CreatePatrolInitial(randomSeed + 10_007),
+                EnemyDifficulty.Easy, randomSeed + 10_007, nameOverride: "Peregrine");
             ShipInitialState mediumStart = enemyInitial ?? CreatePatrolInitial(randomSeed + 10_008);
             // A caller can explicitly supply a medium-opponent tuning for deterministic tests
             // and scenario prototypes; ordinary encounters use the generated Corvette loadout.
-            AddEnemy(encounters[2], 2, mediumStart, EnemyDifficulty.Medium, randomSeed + 10_008,
-                tuning: enemyTuning, generateProceduralLoadout: true);
-            AddEnemy(encounters[3], 3, CreatePatrolInitial(randomSeed + 10_009), EnemyDifficulty.Hard, randomSeed + 10_009);
+            AddEnemy(encounters[hostileEncounterIndexes[1]], 2, mediumStart, EnemyDifficulty.Medium, randomSeed + 10_008,
+                tuning: enemyTuning, generateProceduralLoadout: true, nameOverride: "Resolute");
+            AddEnemy(encounters[hostileEncounterIndexes[2]], 3, CreatePatrolInitial(randomSeed + 10_009), EnemyDifficulty.Hard,
+                randomSeed + 10_009, nameOverride: "Valiant");
+            AddEnemy(encounters[hostileEncounterIndexes[3]], 4, CreatePatrolInitial(randomSeed + 10_010), EnemyDifficulty.Easy,
+                randomSeed + 10_010, nameOverride: "Harrier");
         }
+    }
+
+    /// <summary>
+    /// Builds a stable, seed-derived campaign sector. The map exposes only its ten neutral jump points;
+    /// content assignment is intentionally not encoded in names or point identifiers.
+    /// </summary>
+    private static EncounterState[] CreateCampaignSector(int randomSeed, out int[] hostileEncounterIndexes,
+        int shootingRangeTargetCount, bool includeShop)
+    {
+        var random = new Random(unchecked(randomSeed + 7_341));
+        int[] order = Enumerable.Range(0, StarMapJumpPointCount).OrderBy(_ => random.Next()).ToArray();
+        int shopIndex = includeShop ? order[0] : -1;
+        hostileEncounterIndexes = order.Skip(includeShop ? 1 : 0).Take(4).ToArray();
+        var encounters = new EncounterState[StarMapJumpPointCount];
+        for (int index = 0; index < encounters.Length; index++)
+        {
+            bool isShop = index == shopIndex;
+            encounters[index] = new EncounterState(index + 1, $"Jump Point {index + 1:00}",
+                index == 0 ? shootingRangeTargetCount : 0,
+                isShop ? Vector3.Zero : null,
+                Math.Abs(unchecked(randomSeed + index)) % ShopState.VisualVariantCount);
+        }
+        return encounters;
+    }
+
+    /// <summary>
+    /// Buys a station service through the authoritative simulation. The presentation layer only
+    /// requests a service; credits, docking validity and ship changes remain Core-owned.
+    /// </summary>
+    public ShopPurchaseResult TryPurchaseShopService(ShopService service)
+    {
+        if (!World.IsPlayerInRealSpace || World.CurrentEncounter.Shop is not { } shop ||
+            !shop.IsInInteractionRange(World.Ship.Position))
+            return new(false, "DOCKING RANGE REQUIRED");
+
+        int cost = ShopServices.CostOf(service);
+        if (World.Credits < cost) return new(false, "INSUFFICIENT CREDITS");
+
+        switch (service)
+        {
+            case ShopService.HullRepair:
+                if (World.Ship.Hull.CurrentHull >= World.Ship.Hull.MaximumHull - .001f)
+                    return new(false, "HULL ALREADY INTACT");
+                World.Ship.Hull.CurrentHull = World.Ship.Hull.MaximumHull;
+                break;
+
+            case ShopService.FuelRefill:
+                if (World.Ship.Reactor.Fuel >= World.Ship.Reactor.FuelCapacity - .001f)
+                    return new(false, "FUEL RESERVES FULL");
+                World.Ship.Reactor.Fuel = World.Ship.Reactor.FuelCapacity;
+                break;
+
+            case ShopService.RepairKit:
+                World.Inventory.RepairKitCount++;
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(service), service, null);
+        }
+
+        World.Credits -= cost;
+        return new(true, service switch
+        {
+            ShopService.HullRepair => "HULL REPAIRED",
+            ShopService.FuelRefill => "FUEL RESERVES REFILLED",
+            ShopService.RepairKit => "REPAIR KIT ADDED TO INVENTORY",
+            _ => throw new ArgumentOutOfRangeException(nameof(service), service, null)
+        });
     }
 
     public void Step(ShipCommand command, NavigationCommand navigation = default,
@@ -150,25 +220,21 @@ public sealed class Simulation
             ShipPhysics.Step(enemy.Ship, enemyCommands[enemy.EnemyId], Settings);
         if (ShipCollisionSystem.Resolve(World, enemies, Settings, _events))
         {
-            foreach (EnemyShipState enemy in enemies.Where(enemy => enemy.IsDestroyed))
-                World.CurrentEncounter.GetEnemyAi(enemy.EnemyId)?.MarkDestroyed();
-            World.Tick++;
+            ProcessDestroyedEnemies(enemies, applyExplosion: false);
+            FinishRealSpaceTick();
             return;
         }
         if (ShopCollisionSystem.Resolve(World, _events))
         {
-            World.Tick++;
+            FinishRealSpaceTick();
             return;
         }
+        LootSystem.CollectNearby(World, Settings, _events);
         LanceSystem.FirePlayer(World, command.FireLance, Settings, _damageRandom, _events);
-        foreach (EnemyShipState enemy in enemies.Where(enemy => enemy.IsDestroyed))
-        {
-            World.CurrentEncounter.GetEnemyAi(enemy.EnemyId)?.MarkDestroyed();
-            EnemyExplosionSystem.Apply(World, enemy, Settings, _damageRandom, _events);
-        }
+        ProcessDestroyedEnemies(enemies, applyExplosion: true);
         if (World.GameState == GameState.GameOver)
         {
-            World.Tick++;
+            FinishRealSpaceTick();
             return;
         }
         foreach (EnemyShipState enemy in enemies.Where(enemy => !enemy.IsDestroyed))
@@ -178,34 +244,41 @@ public sealed class Simulation
         }
         if (World.GameState == GameState.GameOver)
         {
-            World.Tick++;
+            FinishRealSpaceTick();
             return;
         }
         WarpDriveSystem.Step(World, navigation, Settings, _events, _navigationRandom);
-        World.Tick++;
+        FinishRealSpaceTick();
+    }
+
+    /// <summary>Marks an enemy inactive and creates exactly one deterministic encounter-local salvage drop.</summary>
+    private void ProcessDestroyedEnemies(IEnumerable<EnemyShipState> enemies, bool applyExplosion)
+    {
+        foreach (EnemyShipState enemy in enemies.Where(enemy => enemy.IsDestroyed))
+        {
+            World.CurrentEncounter.GetEnemyAi(enemy.EnemyId)?.MarkDestroyed();
+            LootDropState drop = LootSystem.CreateDrop(_nextLootDropId++, enemy.Ship.Position, _lootRandom, Settings.Loot);
+            World.CurrentEncounter.MutableLootDrops.Add(drop);
+            _events.Add(new LootDropped(drop.DropId, drop.Type, drop.Position, drop.Value));
+            if (applyExplosion)
+                EnemyExplosionSystem.Apply(World, enemy, Settings, _damageRandom, _events);
+        }
     }
 
     private void StepHyperspace(NavigationCommand navigation)
     {
-        // The bridge ship is absent. The destination encounter remains a living local world,
-        // but its enemies can only patrol and no player physics, weapons or collisions run.
-        foreach (EnemyShipState enemy in World.CurrentEnemies)
-        {
-            EnemyAiController? ai = World.CurrentEncounter.GetEnemyAi(enemy.EnemyId);
-            ShipCommand command = ai?.TickWithoutPlayer(enemy, World.GameState) ?? default;
-            if (ai is not null)
-                PowerDistributionSystem.SetReactorOperatingLevel(enemy.Ship.Reactor, ai.DesiredReactorOperatingLevelPercent);
-            PowerDistributionSystem.StepReactor(enemy.Ship.Reactor, Settings.Power);
-            if (ai?.IsPlayerDetected == true) PowerDistributionSystem.ApplyEnemyCombatDemand(enemy.Ship, enemy.SensorPowerUsage);
-            else if (ai is not null) PowerDistributionSystem.ApplyEnemyPatrolDemand(enemy.Ship, Settings.EnemyAi.PatrolPropulsionDraw, enemy.SensorPowerUsage);
-            ShieldSystem.Recharge(enemy.Ship.Shield, enemy.Ship.Power.ShieldsPowerFactor * enemy.Ship.Systems.ShieldsCondition, Settings.Shield, enemy.Ship.Tuning.Shield);
-            LanceSystem.Charge(enemy.Lance, enemy.Ship.Tuning.LanceChargeSeconds, enemy.Ship.Power.WeaponsPowerFactor * enemy.Ship.Systems.WeaponsCondition);
-            ShipPhysics.Step(enemy.Ship, command, Settings);
-        }
+        // Encounters are local simulations. Until the bridge actually re-enters real space, their
+        // clocks, patrols, reactor ramp-up and weapons remain frozen at their saved state.
         WarpDriveSystem.Step(World, navigation, Settings, _events, _navigationRandom);
         // Re-entry places the ship directly into the selected local world. A station impact at the chosen
         // entry point must resolve immediately rather than granting one free physics frame inside its hull.
         if (World.IsPlayerInRealSpace) ShopCollisionSystem.Resolve(World, _events);
+    }
+
+    private void FinishRealSpaceTick()
+    {
+        World.CurrentEncounter.AdvanceSimulationTime();
+        World.Tick++;
     }
 
     private ShipState CreateShip(ShipInitialState initial, float? reactorOperatingLevelPercent = null, ShipTuning? tuning = null,

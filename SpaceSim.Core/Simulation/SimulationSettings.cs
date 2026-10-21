@@ -3,6 +3,7 @@ namespace SpaceSim.Core.Simulation;
 using SpaceSim.Core.AI;
 using SpaceSim.Core.Combat;
 using SpaceSim.Core.Power;
+using SpaceSim.Core.Loot;
 
 /// <summary>All simulation values are SI units; presentation uses its own scale.</summary>
 public sealed record SimulationSettings
@@ -49,6 +50,7 @@ public sealed record SimulationSettings
     public ShieldSettings Shield { get; init; } = new();
     public HullSettings Hull { get; init; } = new();
     public EnemyExplosionSettings EnemyExplosion { get; init; } = new();
+    public LootSettings Loot { get; init; } = new();
     public float MaximumNominalSpeedMetersPerSecond { get; set; } = 100f;
     /// <summary>Maximum speed a reverse-thrust acceleration may add to. Existing inertia is never clamped.</summary>
     public float MaximumReverseSpeedMetersPerSecond { get; set; } = 50f;
@@ -79,6 +81,7 @@ public sealed record SimulationSettings
         ArgumentNullException.ThrowIfNull(Shield);
         ArgumentNullException.ThrowIfNull(Hull);
         ArgumentNullException.ThrowIfNull(EnemyExplosion);
+        ArgumentNullException.ThrowIfNull(Loot);
         EnemyAi.Validate();
         BoardComputers.Validate();
         Power.Validate();
@@ -87,6 +90,7 @@ public sealed record SimulationSettings
         Shield.Validate();
         Hull.Validate();
         EnemyExplosion.Validate();
+        Loot.Validate();
         Positive(MaximumNominalSpeedMetersPerSecond, nameof(MaximumNominalSpeedMetersPerSecond));
         Positive(MaximumReverseSpeedMetersPerSecond, nameof(MaximumReverseSpeedMetersPerSecond));
         if (TargetCount < 0 || TargetCount > 256)

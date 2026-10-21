@@ -25,7 +25,10 @@ let canvasWidth = 1920;
 let canvasHeight = 1080;
 
 function assetPath(file) {
-  return `../../UI/${encodeURIComponent(currentUi)}/${encodeURIComponent(file)}`;
+  // Asset catalog entries may live in a UI subfolder, e.g. Overview/hud_chassis.png.
+  // Escape each path component while retaining the directory structure.
+  const encodedPath = String(file).split("/").map(encodeURIComponent).join("/");
+  return `../../UI/${encodeURIComponent(currentUi)}/${encodedPath}`;
 }
 
 const fields = {
@@ -39,7 +42,7 @@ const fields = {
 const assets = [
   ["Main chassis", "Hintergrund-Rahmen.png", 0, 0, 1920, 1080],
   ["Tactical overlay", "Tactical Overlay.png", 0, 0, 1920, 1080],
-  ["Header frame", "Header-Rahmen.png", 0, 0, 581, 128],
+  ["Ship overview chassis", "Overview/hud_chassis.png", 0, 0, 500, 156],
   ["Warp frame", "Warp-Rahmen.png", 630, 0, 672, 128],
   ["Contacts frame", "Contacts-Rahmen.png", 0, 137, 465, 610],
   ["Systems frame", "Systems-Rahmen.png", 1453, 126, 459, 406],
@@ -95,6 +98,57 @@ const spriteAssets = [
 
 assets.push(...additionalAssets, ...spriteAssets);
 
+// The new top-left ship overview is built from the supplied scene bundle.
+// Keep the parts separate so their values and spacing remain editable in the
+// viewer instead of flattening the entire HUD into one non-editable image.
+const shipOverviewSourceSize = { width: 2047, height: 639 };
+const shipOverviewRect = { x: 0, y: 0, width: 500, height: 156 };
+
+function shipOverviewTransform(rect) {
+  const scaleX = shipOverviewRect.width / shipOverviewSourceSize.width;
+  const scaleY = shipOverviewRect.height / shipOverviewSourceSize.height;
+  return {
+    x: Math.round(shipOverviewRect.x + rect.x * scaleX),
+    y: Math.round(shipOverviewRect.y + rect.y * scaleY),
+    width: Math.max(1, Math.round(rect.width * scaleX)),
+    height: Math.max(1, Math.round(rect.height * scaleY))
+  };
+}
+
+function shipOverviewAsset(id, name, file, rect) {
+  return { id, type: "asset", name, file: `Overview/${file}`, ...shipOverviewTransform(rect), parentId: "ship-overview" };
+}
+
+function shipOverviewText(id, name, text, rect, fontSize, color) {
+  return {
+    id, type: "text", name, text, ...shipOverviewTransform(rect),
+    fontSize, color, parentId: "ship-overview"
+  };
+}
+
+function createShipOverviewObjects() {
+  const overview = [{
+    id: "ship-overview", type: "asset", name: "Ship overview frame", file: "Overview/hud_chassis.png",
+    ...shipOverviewRect
+  }];
+  overview.push(
+    shipOverviewAsset("ship-overview-fuel", "Overview fuel frame", "fuel_panel_fitted.png", { x: 399, y: 197, width: 321, height: 207 }),
+    shipOverviewAsset("ship-overview-hull", "Overview hull frame", "hull_frame.png", { x: 761, y: 195, width: 707, height: 217 }),
+    shipOverviewAsset("ship-overview-hull-empty", "Overview empty hull slots", "hull_bar_empty.png", { x: 770, y: 248, width: 681, height: 132 }),
+    shipOverviewAsset("ship-overview-credits", "Overview credits frame", "credits_panel_fitted.png", { x: 1519, y: 196, width: 412, height: 207 }),
+    shipOverviewText("ship-overview-fuel-current", "Overview fuel current", "100", { x: 579, y: 273, width: 119, height: 58 }, 11, "#b9f2ff"),
+    shipOverviewText("ship-overview-fuel-capacity", "Overview fuel capacity", "/ 100", { x: 581, y: 334, width: 126, height: 39 }, 7, "#5488a4"),
+    shipOverviewText("ship-overview-hull-percent", "Overview hull percentage", "100%", { x: 1326, y: 345, width: 133, height: 58 }, 10, "#c0f8ff"),
+    shipOverviewText("ship-overview-credits-value", "Overview credits", "100", { x: 1692, y: 288, width: 232, height: 62 }, 10, "#c6f6ff")
+  );
+  const hullMeter = shipOverviewTransform({ x: 791, y: 275, width: 647, height: 84 });
+  overview.push({
+    id: "ship-overview-hull-bar", type: "bar", name: "Overview hull integrity", ...hullMeter,
+    segments: 26, fill: 1, color: "#35f27c", gap: 1, parentId: "ship-overview"
+  });
+  return overview;
+}
+
 const gameWidgets = [
   { id: "warp-title", type: "text", name: "Warp label", text: "WARP", x: 755, y: 18, width: 135, height: 30, fontSize: 28, color: "#8eb7d2" },
   { id: "drive-title", type: "text", name: "Drive label", text: "DRIVE", x: 755, y: 50, width: 135, height: 30, fontSize: 28, color: "#8eb7d2" },
@@ -116,15 +170,12 @@ const gameWidgets = [
 const defaultObjects = [
   { id: "chassis", type: "asset", name: "Main chassis", file: "Hintergrund-Rahmen.png", x: 0, y: 0, width: 1920, height: 1080, locked: true },
   { id: "tactical", type: "asset", name: "Tactical overlay", file: "Tactical Overlay.png", x: 0, y: 0, width: 1920, height: 1080, locked: true },
-  { id: "header", type: "asset", name: "Header frame", file: "Header-Rahmen.png", x: 0, y: 0, width: 581, height: 128 },
+  ...createShipOverviewObjects(),
   { id: "warp", type: "asset", name: "Warp frame", file: "Warp-Rahmen.png", x: 630, y: 0, width: 672, height: 128 },
   { id: "contacts", type: "asset", name: "Contacts frame", file: "Contacts-Rahmen.png", x: 0, y: 137, width: 465, height: 610 },
   { id: "systems", type: "asset", name: "Systems frame", file: "Systems-Rahmen.png", x: 1453, y: 126, width: 459, height: 406 },
   { id: "energy", type: "asset", name: "Energy frame", file: "Energy-Rahmen.png", x: 1453, y: 545, width: 459, height: 463 },
   { id: "flight", type: "asset", name: "Flight status frame", file: "Flight Status Rahmen.png", x: 448, y: 827, width: 1007, height: 223 },
-  { id: "game-name", type: "text", name: "Game name", text: "SpaceSim", x: 120, y: 17, width: 220, height: 44, fontSize: 38, color: "#8bdcff" },
-  { id: "encounter", type: "text", name: "Encounter", text: "/ Encounter 2", x: 337, y: 17, width: 250, height: 44, fontSize: 38, color: "#ff7440" },
-  { id: "version", type: "text", name: "Version", text: "FlightLab / Version 2.1.2", x: 120, y: 66, width: 385, height: 28, fontSize: 21, color: "#8bdcff" },
   { id: "contacts-title", type: "text", name: "Contacts title", text: "CONTACTS", x: 121, y: 163, width: 230, height: 35, fontSize: 29, color: "#8bdcff" },
   { id: "systems-title", type: "text", name: "Systems title", text: "SYSTEMS", x: 1545, y: 154, width: 230, height: 34, fontSize: 29, color: "#8bdcff" },
   { id: "energy-title", type: "text", name: "Energy title", text: "ENERGY", x: 1546, y: 572, width: 220, height: 35, fontSize: 29, color: "#8bdcff" },
@@ -231,28 +282,58 @@ let panAnimationFrame = null;
 const collapsedGroups = new Set();
 let copiedText = null;
 let textCopyIndex = 0;
-// Dragging updates only the selected DOM object, once per animation frame.
-// Bound contents are synchronized after the drag ends, so the preview retains
-// the direct, smooth movement of the earlier editor implementation.
-let interactionPreviewFrame = null;
-let pendingInteractionItem = null;
+// A drag updates existing DOM nodes directly. Recreating the complete preview
+// and layer list is deliberately deferred until the drag has finished.
 
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function layoutKey() {
-  return currentUi === "Bridge" ? "spacesim-bridge-layout-editor-v1" : `spacesim-ui-layout-editor-v3-${currentUi}`;
+  return currentUi === "Bridge" ? "spacesim-bridge-layout-editor-v2" : `spacesim-ui-layout-editor-v3-${currentUi}`;
 }
 function defaultLayout() {
   if (currentUi === "Bridge") return clone(defaultObjects);
   if (currentUi === "Loadout") return createLoadoutDefaultLayout();
   return [];
 }
-function loadLayout() {
+
+function migrateBridgeHeaderToShipOverview(layout) {
+  if (currentUi !== "Bridge" || layout.some(item => item.id === "ship-overview")) return layout;
+  const headerIndex = layout.findIndex(item => item.id === "header");
+  if (headerIndex < 0) return layout;
+
+  // The former header carried these three text elements. The replacement is a
+  // self-contained ship overview, so remove the old header and its readouts.
+  const obsolete = new Set(["header", "game-name", "encounter", "version"]);
+  const retained = layout.filter(item => !obsolete.has(item.id) && item.parentId !== "header");
+  const insertionIndex = Math.min(headerIndex, retained.length);
+  retained.splice(insertionIndex, 0, ...createShipOverviewObjects());
+  return retained;
+}
+
+async function loadLayout() {
   try {
-    const layout = JSON.parse(localStorage.getItem(layoutKey())) || defaultLayout();
-    reconcileBindings(layout);
-    return layout;
+    const stored = JSON.parse(localStorage.getItem(layoutKey()));
+    if (Array.isArray(stored)) {
+      const layout = migrateBridgeHeaderToShipOverview(stored);
+      reconcileBindings(layout);
+      return layout;
+    }
+
+    // The checked-in Bridge JSON is the initial source of truth. A new browser
+    // profile therefore opens the exact current UI layout without a separate
+    // import or reset step; browser edits continue to use local Save Layout.
+    if (currentUi === "Bridge") {
+      const response = await fetch(assetPath("bridge-layout.json"), { cache: "no-store" });
+      if (response.ok) {
+        const layout = migrateBridgeHeaderToShipOverview(await response.json());
+        reconcileBindings(layout);
+        return layout;
+      }
+    }
   }
-  catch { return defaultLayout(); }
+  catch {
+    // Fall through to the built-in layout if the local UI file is unavailable.
+  }
+  return defaultLayout();
 }
 
 function render() {
@@ -327,6 +408,7 @@ function renderLayerItem(item, target) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `layer-button${item.id === selectedId ? " selected" : ""}`;
+  button.dataset.id = item.id;
   const label = document.createElement("span");
   label.className = "layer-label";
   if (children.length > 0) {
@@ -354,7 +436,7 @@ function renderLayerItem(item, target) {
     state.textContent = `${children.length}`;
     button.append(state);
   }
-  button.addEventListener("click", () => { selectedId = item.id; render(); });
+  button.addEventListener("click", () => selectItem(item.id));
   entry.append(button);
   if (children.length > 0 && !collapsedGroups.has(item.id)) {
     const list = document.createElement("div");
@@ -449,7 +531,8 @@ function bindContent(parent) {
     captureRelative(child, parent);
   });
   collapsedGroups.delete(parent.id);
-  render();
+  renderLayerList();
+  updateInspector();
 }
 
 function unbindContent(parent) {
@@ -461,21 +544,53 @@ function unbindContent(parent) {
     delete child.relativeHeight;
     delete child.relativeFontSize;
   });
-  render();
+  renderLayerList();
+  updateInspector();
 }
 
 function selected() { return objects.find(item => item.id === selectedId); }
+
+function addResizeHandle(node, item) {
+  if (!node || item.locked || node.querySelector(".resize-handle")) return;
+  const handle = document.createElement("div");
+  handle.className = "resize-handle";
+  node.append(handle);
+}
+
+function selectItem(id) {
+  if (selectedId === id) return;
+
+  const previousId = selectedId;
+  selectedId = id;
+  const previousNode = previousId ? nodeFor({ id: previousId }) : null;
+  const currentItem = selected();
+  const currentNode = currentItem ? nodeFor(currentItem) : null;
+
+  if (previousNode) {
+    previousNode.classList.remove("selected");
+    previousNode.querySelector(".resize-handle")?.remove();
+  }
+  if (currentNode) {
+    currentNode.classList.add("selected");
+    addResizeHandle(currentNode, currentItem);
+  }
+
+  if (previousId) stageLayers.querySelector(`[data-id="${CSS.escape(previousId)}"]`)?.classList.remove("selected");
+  if (id) stageLayers.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.add("selected");
+  updateInspector();
+}
+
 function pointerDown(event) {
   const item = objects.find(entry => entry.id === event.currentTarget.dataset.id);
-  selectedId = item.id;
+  selectItem(item.id);
   if (!item.locked) {
     const point = stagePoint(event);
     action = event.target.classList.contains("resize-handle")
-      ? { type: "resize", id: item.id, point, width: item.width, height: item.height }
-      : { type: "move", id: item.id, point, x: item.x, y: item.y };
+      ? { type: "resize", id: item.id, point, width: item.width, height: item.height, dirty: false }
+      : { type: "move", id: item.id, point, x: item.x, y: item.y, dirty: false };
     event.currentTarget.setPointerCapture(event.pointerId);
+    action.node = event.currentTarget;
   }
-  render();
 }
 
 function nodeFor(item) {
@@ -501,14 +616,19 @@ function rebuildBarNode(node, item) {
   }
 }
 
-function updateRenderedItem(item) {
-  const node = nodeFor(item);
+function updateRenderedItem(item, renderedNode = null) {
+  const node = renderedNode ?? nodeFor(item);
   if (node) {
+    node.dataset.name = item.name;
     node.style.left = `${item.x}px`;
     node.style.top = `${item.y}px`;
     node.style.width = `${item.width}px`;
     node.style.height = `${item.height}px`;
-    if (item.type === "text") node.style.fontSize = `${item.fontSize}px`;
+    if (item.type === "text") {
+      if (node.firstChild?.nodeType === Node.TEXT_NODE) node.firstChild.nodeValue = item.text;
+      node.style.color = item.color;
+      node.style.fontSize = `${item.fontSize}px`;
+    }
     if (item.type === "sprite") {
       const image = node.querySelector("img");
       if (image) {
@@ -524,29 +644,29 @@ function updateRenderedItem(item) {
   }
 }
 
-function queueInteractionPreview(item) {
-  pendingInteractionItem = item;
-  if (interactionPreviewFrame !== null) return;
-  interactionPreviewFrame = requestAnimationFrame(() => {
-    interactionPreviewFrame = null;
-    if (pendingInteractionItem) updateRenderedItem(pendingInteractionItem);
-    pendingInteractionItem = null;
-  });
+function updateLayerLabel(item) {
+  const button = stageLayers.querySelector(`[data-id="${CSS.escape(item.id)}"]`);
+  if (button) button.querySelector(".layer-label").textContent = item.name;
+}
+
+function updateLockState(item) {
+  const node = nodeFor(item);
+  if (!node) return;
+  node.classList.toggle("locked", !!item.locked);
+  if (item.locked) node.querySelector(".resize-handle")?.remove();
+  else if (item.id === selectedId) addResizeHandle(node, item);
+  renderLayerList();
+}
+
+function updateRenderedTree(item, renderedNode = null) {
+  updateRenderedItem(item, renderedNode);
+  childrenOf(item).forEach(child => updateRenderedTree(child));
 }
 
 function finishInteraction() {
-  const changedItem = pendingInteractionItem ?? objects.find(item => item.id === action?.id);
+  const changed = action?.dirty;
   action = null;
-  if (interactionPreviewFrame !== null) {
-    cancelAnimationFrame(interactionPreviewFrame);
-    interactionPreviewFrame = null;
-  }
-  if (pendingInteractionItem) updateRenderedItem(pendingInteractionItem);
-  pendingInteractionItem = null;
-  // A single post-drag synchronization preserves Bind Content without making
-  // every pointer movement recalculate a complete grouped layout.
-  if (changedItem) syncBoundChildren(changedItem);
-  render();
+  if (changed) updateInspector();
 }
 
 function stagePoint(event) {
@@ -577,8 +697,11 @@ window.addEventListener("pointermove", event => {
       item.height = height;
     }
   }
-  geometryChanged(item);
-  queueInteractionPreview(item);
+  // Keep the data model and bound children current, then update only the
+  // existing nodes affected by this drag. No canvas/list rebuild happens here.
+  geometryChanged(item, true);
+  action.dirty = true;
+  updateRenderedTree(item, action.node);
 });
 window.addEventListener("pointerup", () => { if (action) finishInteraction(); });
 window.addEventListener("pointercancel", () => { if (action) finishInteraction(); });
@@ -638,7 +761,9 @@ form.addEventListener("input", event => {
   }
   if (item.type === "bar") normalizeBar(item);
   geometryChanged(item, true);
-  render();
+  updateRenderedTree(item);
+  if (id === "field-name") updateLayerLabel(item);
+  if (id === "field-lock") updateLockState(item);
 });
 
 function normalizeBar(item) {
@@ -656,7 +781,15 @@ window.addEventListener("keydown", event => {
   if (!item || item.locked || document.activeElement.tagName === "INPUT") return;
   const delta = event.shiftKey ? (snapEnabled ? 50 : 10) : (snapEnabled ? snapSize : 1);
   const movement = { ArrowLeft: [-delta, 0], ArrowRight: [delta, 0], ArrowUp: [0, -delta], ArrowDown: [0, delta] }[event.key];
-  if (movement) { item.x += movement[0]; item.y += movement[1]; geometryChanged(item, true); event.preventDefault(); render(); }
+  if (movement) {
+    item.x += movement[0];
+    item.y += movement[1];
+    geometryChanged(item, true);
+    updateRenderedTree(item);
+    fields.x.value = item.x;
+    fields.y.value = item.y;
+    event.preventDefault();
+  }
   if (event.key === "Delete") {
     unbindContent(item);
     objects = objects.filter(entry => entry.id !== item.id);
@@ -940,7 +1073,7 @@ async function selectUi(name) {
     currentFiles = currentUi === "Bridge" ? assets.map(asset => asset[1]) : [];
     configureReference(null);
   }
-  objects = loadLayout();
+  objects = await loadLayout();
   selectedId = null;
   render();
 }

@@ -1,22 +1,29 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Godot;
+using SpaceSim.Core.Navigation;
 using SpaceSim.Core.Simulation;
 
 namespace SpaceSim.GodotClient.UI;
 
 /// <summary>
-/// Presentation-only shop overlay. Purchases will be introduced later; the UI
-/// already reads the authoritative player-credit balance from the WorldState.
+/// Station market presentation. Purchase requests are forwarded to the Core
+/// simulation; this overlay never changes credits, hull or fuel itself.
 /// </summary>
 public partial class ShopUi : Control
 {
     public bool IsOpen { get; private set; }
     public WorldState World { get; set; } = null!;
+    public Simulation GameSimulation { get; set; } = null!;
 
     private readonly Dictionary<string, Label> _labels = new();
     private Label _fallbackStatus = null!;
     private Font _font = ThemeDB.FallbackFont;
     private bool _hasAuthoredLayout;
+    private Button _repairButton = null!;
+    private Button _fuelButton = null!;
+    private Label _repairAction = null!;
+    private Label _fuelAction = null!;
+    private string _purchaseStatus = "Trade, repair and refuel at this station.";
 
     public override void _Ready()
     {
@@ -38,6 +45,7 @@ public partial class ShopUi : Control
                 case "text": AddText(layout, item); break;
             }
         }
+        CreatePurchaseControls(layout);
         _hasAuthoredLayout = items.Count > 0;
         _fallbackStatus.Visible = !_hasAuthoredLayout;
         Visible = false;
@@ -109,14 +117,63 @@ public partial class ShopUi : Control
         _labels[item.Id] = label;
     }
 
+    private void CreatePurchaseControls(Control parent)
+    {
+        _repairAction = _labels["repair-action"];
+        _fuelAction = _labels["fuel-action"];
+        _repairButton = CreatePurchaseButton("RepairPurchase", _repairAction.Position, _repairAction.Size,
+            () => Purchase(ShopService.HullRepair));
+        _fuelButton = CreatePurchaseButton("FuelPurchase", _fuelAction.Position, _fuelAction.Size,
+            () => Purchase(ShopService.FuelRefill));
+        parent.AddChild(_repairButton);
+        parent.AddChild(_fuelButton);
+    }
+
+    private static Button CreatePurchaseButton(string name, Vector2 position, Vector2 size, Action onPressed)
+    {
+        var button = new Button
+        {
+            Name = name,
+            Position = position,
+            Size = size,
+            Text = string.Empty,
+            Flat = true,
+            MouseFilter = MouseFilterEnum.Stop,
+            TooltipText = "Purchase station service"
+        };
+        button.Pressed += onPressed;
+        return button;
+    }
+
+    private void Purchase(ShopService service)
+    {
+        if (GameSimulation is null) return;
+        ShopPurchaseResult result = GameSimulation.TryPurchaseShopService(service);
+        _purchaseStatus = result.Succeeded
+            ? $"{result.Message} - {ShopServices.CostOf(service)} CREDITS DEDUCTED"
+            : result.Message;
+        UpdateValues();
+    }
+
     private void UpdateValues()
     {
         if (World is null) return;
         string credits = World.Credits.ToString();
         Set("shop-credits", credits);
         Set("shop-current-credits", credits);
+        Set("shop-info", _purchaseStatus);
+        UpdatePurchaseButton(_repairButton, _repairAction,
+            World.Ship.Hull.CurrentHull < World.Ship.Hull.MaximumHull - .001f, World.Credits >= ShopServices.HullRepairCost);
+        UpdatePurchaseButton(_fuelButton, _fuelAction,
+            World.Ship.Reactor.Fuel < World.Ship.Reactor.FuelCapacity - .001f, World.Credits >= ShopServices.FuelRefillCost);
         if (!_hasAuthoredLayout)
             _fallbackStatus.Text = $"SHOP\n\nCREDITS  {credits}\n\nSHOP INVENTORY COMING SOON\n\n[E] / [ESC] CLOSE";
+    }
+
+    private static void UpdatePurchaseButton(Button button, Label actionLabel, bool serviceNeeded, bool canAfford)
+    {
+        button.Disabled = !serviceNeeded || !canAfford;
+        actionLabel.Modulate = serviceNeeded && canAfford ? Colors.White : new Color("638193");
     }
 
     private void Set(string id, string value)

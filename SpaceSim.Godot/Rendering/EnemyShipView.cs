@@ -17,18 +17,20 @@ public partial class EnemyShipView : Node2D
 
     private AnimatedSprite2D _booster = null!;
     private AnimatedSprite2D _lanceShot = null!;
+    private Sprite2D _hull = null!;
     private ShipAnimationPreset _boosterPreset = null!;
 
     public override void _Ready()
     {
         ShipVisualConfig visual = GetVisualConfig(ShipClass);
-        AddChild(new Sprite2D
+        _hull = new Sprite2D
         {
             Texture = GD.Load<Texture2D>(visual.SpritePath),
             Scale = Vector2.One * ShipSpriteScale,
             Rotation = -Mathf.Pi / 2f,
             ZIndex = -1
-        });
+        };
+        AddChild(_hull);
 
         _booster = CreateAnimation(LoadPreset(visual.BoosterPresetPath), loop: true, out _boosterPreset);
         _booster.Visible = false;
@@ -58,6 +60,14 @@ public partial class EnemyShipView : Node2D
         _lanceShot.Frame = 0;
         _lanceShot.Visible = true;
         _lanceShot.Play();
+    }
+
+    /// <summary>Keeps the static hull at least as large as it is at normal zoom.
+    /// The attached booster and lance animations deliberately retain world scaling.</summary>
+    public void SetCameraZoom(float zoom)
+    {
+        float compensation = 1f / MathF.Min(1f, MathF.Max(0.001f, zoom));
+        _hull.Scale = Vector2.One * (ShipSpriteScale * compensation);
     }
 
     public static bool HasVisual(EnemyShipClass shipClass) => shipClass is
