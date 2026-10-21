@@ -378,10 +378,10 @@ public partial class BridgeUi : Control
     private static void SetSegments(IEnumerable<ColorRect> segments, float fraction)
     {
         ColorRect[] array = segments.ToArray();
-        // The numeric HP display rounds to whole percent.  Treat that same near-full
-        // range as visually full so a displayed 100 % never leaves the final segment dark.
+        // A full Hull state is always exactly all configured segments.  The
+        // overview layout defines 26 segments, so 100 % means 26/26 visible.
         float clamped = Mathf.Clamp(fraction, 0f, 1f);
-        int active = clamped >= .995f ? array.Length : Mathf.RoundToInt(clamped * array.Length);
+        int active = clamped >= 1f ? array.Length : Mathf.RoundToInt(clamped * array.Length);
         for (int index = 0; index < array.Length; index++) array[index].Visible = index < active;
     }
 
@@ -591,7 +591,12 @@ public partial class BridgeUi : Control
             Size = new Vector2(item.Width, item.Height),
             Text = item.Text ?? string.Empty,
             MouseFilter = MouseFilterEnum.Ignore,
-            VerticalAlignment = VerticalAlignment.Center,
+            // The workbench stores the text rectangle's top-left pixel.  The
+            // large Credits readout is the exception: its 40 px glyphs are
+            // taller than its frame, so centering keeps the digits inside it.
+            VerticalAlignment = item.Id == "ship-overview-credits-value"
+                ? VerticalAlignment.Center
+                : VerticalAlignment.Top,
             ZIndex = 40,
             ZAsRelative = false
         };

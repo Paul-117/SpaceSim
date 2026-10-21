@@ -62,14 +62,6 @@ public partial class EnemyShipView : Node2D
         _lanceShot.Play();
     }
 
-    /// <summary>Keeps the static hull at least as large as it is at normal zoom.
-    /// The attached booster and lance animations deliberately retain world scaling.</summary>
-    public void SetCameraZoom(float zoom)
-    {
-        float compensation = 1f / MathF.Min(1f, MathF.Max(0.001f, zoom));
-        _hull.Scale = Vector2.One * (ShipSpriteScale * compensation);
-    }
-
     public static bool HasVisual(EnemyShipClass shipClass) => shipClass is
         EnemyShipClass.Interceptor or EnemyShipClass.Corvette or EnemyShipClass.Frigate;
 

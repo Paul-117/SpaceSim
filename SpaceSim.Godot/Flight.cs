@@ -1281,7 +1281,6 @@ public partial class Flight : Node
         NVector3 forward = NVector3.Transform(-NVector3.UnitZ, rotation);
         _ship.Position = ViewSettings.Project(position);
         _ship.Rotation = MathF.Atan2(forward.X, -forward.Z);
-        _ship.SetCameraZoom(_cameraZoom);
         float effectiveMainThrust = _lastCommand.MainThrust
             ? Math.Clamp(_lastCommand.MainThrustIntensity, 0f, 1f) * state.Power.MainThrusterPowerFactor *
               state.Systems.MainBoosterCondition
@@ -1354,7 +1353,6 @@ public partial class Flight : Node
             NVector3 forward = enemy.Ship.Forward;
             view.Position = ViewSettings.Project(enemy.Ship.Position);
             view.Rotation = MathF.Atan2(forward.X, -forward.Z);
-            view.SetCameraZoom(_cameraZoom);
             ShipCommand command = _simulation.World.CurrentEncounter.GetEnemyAi(enemy.EnemyId)?.LastCommand ?? default;
             float mainThrust = command.MainThrust
                 ? Math.Clamp(command.MainThrustIntensity, 0f, 1f) * enemy.Ship.Power.MainThrusterPowerFactor *

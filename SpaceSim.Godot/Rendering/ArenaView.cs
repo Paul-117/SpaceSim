@@ -341,9 +341,8 @@ public partial class ArenaView : Node2D
         first = MathF.Max(0f, first);
         if (last <= first) return;
 
-        // Keep the guide at least as thick and readable as at normal zoom. It
-        // is deliberately allowed to grow while zooming in.
-        float zoom = MathF.Min(1f, MathF.Max(0.001f, CameraZoom));
+        // Keep dash, gap and thickness stable in screen pixels at every zoom level.
+        float zoom = MathF.Max(0.001f, CameraZoom);
         float dashLength = 11f / zoom;
         float gapLength = 8f / zoom;
         float lineWidth = 1f / zoom;
@@ -412,11 +411,11 @@ public partial class ArenaView : Node2D
     private Vector2 VisibleWorldHalfExtent(Vector2 screenMargin) =>
         (GetViewportRect().Size / 2f - screenMargin) / MathF.Max(0.001f, CameraZoom);
 
-    /// <summary>World size needed to keep a static tactical visual at least normal screen size.
-    /// Zooming in intentionally enlarges it; only zoom-out receives compensation.</summary>
-    private float ScreenPixelsToWorld(float pixels) => pixels / MathF.Min(1f, MathF.Max(0.001f, CameraZoom));
+    private float ScreenPixelsToWorld(float pixels) => pixels / MathF.Max(0.001f, CameraZoom);
 
-    private float StaticVisualScale() => ScreenPixelsToWorld(1f);
+    // Tactical objects use normal world scaling.  The camera alone determines
+    // their size, matching the established zoom behaviour.
+    private static float StaticVisualScale() => 1f;
 
     private int ScreenFontSize(int pixels) => Math.Max(1, Mathf.RoundToInt(ScreenPixelsToWorld(pixels)));
 

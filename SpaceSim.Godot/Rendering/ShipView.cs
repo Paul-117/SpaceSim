@@ -72,14 +72,6 @@ public partial class ShipView : Node2D
         QueueRedraw();
     }
 
-    /// <summary>Keeps the static hull readable when the tactical camera zooms out.
-    /// Effects remain world-space and are intentionally not compensated.</summary>
-    public void SetCameraZoom(float zoom)
-    {
-        float compensation = 1f / MathF.Min(1f, MathF.Max(0.001f, zoom));
-        _hull.Scale = Vector2.One * (PlayerShipSpriteScale * compensation);
-    }
-
     public void PlayLanceShot(float lanceYawDegrees)
     {
         _lanceShot.Rotation = -Mathf.Pi / 2f + Mathf.DegToRad(_lanceShotPreset.RotationDegrees + lanceYawDegrees);
